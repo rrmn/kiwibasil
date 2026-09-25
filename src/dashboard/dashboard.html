@@ -1,135 +1,245 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MangoMint Data Exporter</title>
-  <link rel="stylesheet" href="dashboard.css" />
+  <title>KiwiBasil — MangoMint Export</title>
+  <link rel="stylesheet" href="../styles.css" />
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="logo">M</div>
-      <div>
-        <h1>MangoMint Data Exporter</h1>
-        <p class="subtitle">Appointments · Sales · Payments · Processed report</p>
+
+<body class="min-h-screen bg-[#FAFAFA] font-sans text-slate-800 antialiased">
+
+  <div class="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+    <div class="absolute left-[15%] top-[-10%] h-[500px] w-[700px] animate-blob rounded-full bg-brand-100/50 blur-[120px]"></div>
+    <div class="absolute bottom-[-20%] right-[-10%] h-[450px] w-[450px] animate-blob rounded-full bg-rose-50/70 blur-[110px]" style="animation-delay: 2s;"></div>
+  </div>
+
+  <header class="sticky top-0 z-40 border-b border-white/30 bg-white/60 backdrop-blur-xl">
+    <div class="mx-auto flex h-16 max-w-3xl items-center justify-between px-4 sm:px-6">
+      <div class="flex items-center gap-2.5">
+        <span class="text-2xl leading-none">🥝🌿</span>
+        <div>
+          <div class="bg-gradient-to-r from-lime-500 to-emerald-500 bg-clip-text text-lg font-black tracking-wide text-transparent">KiwiBasil</div>
+          <div class="-mt-0.5 text-[11px] text-slate-500">MangoMint → Excel</div>
+        </div>
       </div>
+      <span id="session-badge" class="pill bg-slate-100 text-slate-500">Checking…</span>
     </div>
-    <div id="session-badge" class="badge badge-muted">Checking session…</div>
   </header>
 
-  <main>
-    <div id="tab-warning" class="banner banner-warn hidden">
-      No MangoMint tab is open. For the most reliable requests, keep
-      <a href="https://app.mangomint.com" target="_blank" rel="noreferrer">app.mangomint.com</a>
-      open in a tab while syncing.
-    </div>
-    <div id="auth-warning" class="banner banner-error hidden">
-      You are not logged in to MangoMint (or the session expired).
-      <a href="https://app.mangomint.com" target="_blank" rel="noreferrer">Open app.mangomint.com</a>,
-      sign in, then come back.
-    </div>
+  <main class="mx-auto max-w-3xl space-y-5 px-4 py-8 sm:px-6">
 
-    <section class="card">
-      <h2>Sync</h2>
-      <div class="sync-controls">
-        <label class="check"><input type="checkbox" id="chk-appointments" checked /> Appointments</label>
-        <label class="check"><input type="checkbox" id="chk-sales" checked /> Sales</label>
-        <button id="btn-sync-all" class="btn btn-primary">Sync All</button>
-        <button id="btn-sync-appts" class="btn">Appointments only</button>
-        <button id="btn-sync-sales" class="btn">Sales only</button>
-        <button id="btn-pause" class="btn btn-warn hidden">Pause</button>
-        <button id="btn-resume" class="btn btn-primary hidden">Resume</button>
-      </div>
-
-      <div id="job-panel" class="job-panel hidden">
-        <div class="job-row">
-          <span id="job-phase" class="job-phase">—</span>
-          <span id="job-status" class="badge">—</span>
+    <!-- STEP 1 · CONNECT -->
+    <section class="card" id="card-connect">
+      <div class="flex items-center gap-4">
+        <div id="step1-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-base font-bold text-slate-400">1</div>
+        <div class="min-w-0 flex-1">
+          <h2 class="text-lg font-semibold text-slate-900">Connect to MangoMint</h2>
+          <p id="connect-sub" class="text-sm text-slate-500">Checking your session…</p>
         </div>
-        <div class="progress"><div id="progress-bar" class="progress-bar" style="width:0%"></div></div>
-        <div id="job-detail" class="job-detail">—</div>
-        <div id="job-stats" class="job-stats"></div>
-        <div id="job-error" class="banner banner-error hidden"></div>
       </div>
-      <div id="no-job" class="muted">No sync has run yet. Data from previous runs is kept and merged.</div>
+
+      <div id="connect-ok" class="mt-5 hidden">
+        <div class="flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50/70 p-4">
+          <div class="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-500 text-white">✓</div>
+          <div class="min-w-0">
+            <div id="connect-account" class="text-sm font-semibold text-slate-900">Connected</div>
+            <div id="connect-expiry" class="text-xs text-slate-500"></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="connect-needed" class="mt-5 hidden">
+        <p id="connect-needed-text" class="mb-4 text-sm text-slate-500">
+          KiwiBasil uses your normal MangoMint login — no passwords, no API keys. Log in once and this page will detect it automatically.
+        </p>
+        <a href="https://app.mangomint.com" target="_blank" rel="noreferrer" class="btn-primary w-full sm:w-auto">
+          Open MangoMint &amp; log in →
+        </a>
+      </div>
     </section>
 
-    <section id="failures-card" class="card hidden">
-      <h2>Needs attention</h2>
-      <div id="failed-windows-wrap" class="hidden">
-        <h3>Failed appointment windows</h3>
-        <pre id="failed-windows-list" class="mono"></pre>
-        <p class="muted">The sync stopped to guarantee no silent data loss. Resume to retry.</p>
+    <!-- STEP 2 · SYNC -->
+    <section class="card" id="card-sync">
+      <div class="flex items-center gap-4">
+        <div id="step2-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-base font-bold text-slate-400">2</div>
+        <div class="min-w-0 flex-1">
+          <h2 class="text-lg font-semibold text-slate-900">Get your data</h2>
+          <p id="sync-sub" class="text-sm text-slate-500">A complete copy of your appointments and sales, saved safely on this computer.</p>
+        </div>
       </div>
-      <div id="failed-sales-wrap" class="hidden">
-        <h3>Failed sales</h3>
-        <pre id="failed-sales-list" class="mono"></pre>
-        <button id="btn-retry-failed" class="btn">Retry failed sales</button>
+
+      <!-- idle -->
+      <div id="sync-idle" class="mt-5">
+        <button id="btn-sync" class="btn-primary w-full py-4 text-base">Start sync</button>
+        <div class="mt-3 flex justify-center gap-4 text-xs">
+          <button id="btn-sync-appts" class="font-medium text-slate-400 underline decoration-dotted hover:text-brand-600">appointments only</button>
+          <button id="btn-sync-sales" class="font-medium text-slate-400 underline decoration-dotted hover:text-brand-600">sales only</button>
+        </div>
+        <p id="tab-hint" class="mt-4 hidden rounded-xl bg-amber-50 p-3 text-xs text-amber-700">
+          Tip: keep your MangoMint tab open while syncing — it makes the connection more reliable.
+        </p>
+      </div>
+
+      <!-- running -->
+      <div id="sync-running" class="mt-5 hidden">
+        <div class="mb-2 flex items-baseline justify-between gap-3">
+          <div id="sync-title" class="text-sm font-semibold text-slate-900">Working…</div>
+          <div id="sync-pct" class="text-sm font-bold text-brand-600">0%</div>
+        </div>
+        <div class="h-3 w-full overflow-hidden rounded-full bg-slate-100">
+          <div id="sync-bar" class="h-full rounded-full bg-gradient-to-r from-lime-400 to-brand-500 transition-all duration-500" style="width: 0%"></div>
+        </div>
+        <div id="sync-detail" class="mt-2 text-xs text-slate-500">—</div>
+        <div class="mt-4 flex items-center justify-between gap-3">
+          <p class="text-xs text-slate-400">You can close this tab — the sync continues in the background.</p>
+          <button id="btn-pause" class="btn-secondary flex-shrink-0">Pause</button>
+        </div>
+      </div>
+
+      <!-- paused -->
+      <div id="sync-paused" class="mt-5 hidden">
+        <div class="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+          <div>
+            <div class="text-sm font-semibold text-slate-900">Paused</div>
+            <div id="sync-paused-detail" class="text-xs text-slate-500"></div>
+          </div>
+          <button id="btn-resume" class="btn-primary flex-shrink-0">Continue</button>
+        </div>
+      </div>
+
+      <!-- error -->
+      <div id="sync-error" class="mt-5 hidden">
+        <div class="rounded-2xl border border-red-200 bg-red-50 p-4">
+          <div class="mb-1 text-sm font-semibold text-red-800">Something needs your attention</div>
+          <div id="sync-error-msg" class="mb-3 text-xs text-red-700"></div>
+          <div class="flex flex-wrap gap-2">
+            <a id="btn-login-again" href="https://app.mangomint.com" target="_blank" rel="noreferrer" class="btn-danger hidden">Log in to MangoMint</a>
+            <button id="btn-retry" class="btn-danger">Try again</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- done -->
+      <div id="sync-done" class="mt-5 hidden">
+        <div class="flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50/70 p-4">
+          <div class="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-500 text-white">✓</div>
+          <div>
+            <div class="text-sm font-semibold text-slate-900">All caught up!</div>
+            <div id="sync-done-msg" class="text-xs text-slate-500"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- failures -->
+      <div id="sync-failures" class="mt-4 hidden">
+        <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+          <div id="sync-failures-msg" class="mb-2 text-sm font-semibold text-amber-800"></div>
+          <pre id="sync-failures-list" class="mb-3 max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] text-amber-700"></pre>
+          <button id="btn-retry-failed" class="btn-secondary text-amber-700">Try again</button>
+        </div>
       </div>
     </section>
 
-    <section class="card">
-      <h2>Data &amp; Export</h2>
-      <p id="counts-line" class="muted">—</p>
-      <p class="muted small">CSVs are generated on demand from the local database — always up to date.</p>
-      <div class="export-actions">
-        <button id="btn-export-zip" class="btn btn-primary">Download everything (.zip)</button>
-        <span id="export-status" class="muted"></span>
+    <!-- STEP 3 · DOWNLOAD -->
+    <section class="card" id="card-download">
+      <div class="flex items-center gap-4">
+        <div id="step3-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-base font-bold text-slate-400">3</div>
+        <div class="min-w-0 flex-1">
+          <h2 class="text-lg font-semibold text-slate-900">Your Excel workbook</h2>
+          <p id="download-sub" class="text-sm text-slate-500">One file, one tab per report. Numbers are real numbers — ready to sum, filter and chart.</p>
+        </div>
       </div>
-      <div id="export-buttons" class="export-grid"></div>
+
+      <div id="sheet-list" class="mt-5 grid gap-2.5"></div>
+
+      <button id="btn-download-excel" class="btn-primary mt-4 w-full py-4 text-base">Download Excel</button>
+      <p id="export-status" class="mt-2 text-center text-xs text-slate-400"></p>
+
+      <details class="group mt-6 rounded-2xl border border-slate-200 bg-slate-50/60">
+        <summary class="cursor-pointer list-none p-4 text-sm font-semibold text-slate-600 hover:text-brand-700 [&::-webkit-details-marker]:hidden">
+          Advanced: raw files (CSV / JSON) <span class="float-right transition-transform group-open:rotate-45">+</span>
+        </summary>
+        <div class="border-t border-slate-200 p-4">
+          <button id="btn-export-zip" class="btn-secondary mb-3 w-full">Download everything as ZIP</button>
+          <div id="export-buttons" class="grid gap-1.5 sm:grid-cols-2"></div>
+        </div>
+      </details>
     </section>
 
-    <section class="card">
-      <h2>Settings</h2>
-      <div class="settings-grid">
-        <label>Appointments from
-          <input type="date" id="set-appt-from" />
-        </label>
-        <label>Sales from
-          <input type="date" id="set-sale-from" />
-        </label>
-        <label>Location IDs (comma-separated)
-          <input type="text" id="set-locations" placeholder="1" />
-        </label>
-        <label>Forward horizon (months)
-          <input type="number" id="set-forward-months" min="0" max="24" />
-        </label>
-        <label>Appointment window (days)
-          <input type="number" id="set-window-days" min="1" max="366" />
-        </label>
-        <label>Sales window (days)
-          <input type="number" id="set-sales-window-days" min="1" max="62" />
-        </label>
-        <label class="check wide">
-          <input type="checkbox" id="set-keep-windows" /> Keep raw window audit log (windows.jsonl)
-        </label>
-        <label>Request transport
-          <select id="set-transport">
-            <option value="auto">Auto (tab preferred)</option>
-            <option value="tab">Via MangoMint tab only</option>
-            <option value="sw">Service worker only</option>
-          </select>
-        </label>
-      </div>
-      <div class="settings-actions">
-        <button id="btn-save-settings" class="btn btn-primary">Save settings</button>
-        <span id="settings-saved" class="muted"></span>
-      </div>
-      <p id="learned-info" class="muted small"></p>
-    </section>
+    <!-- ADVANCED -->
+    <details class="card group" id="advanced-card">
+      <summary class="cursor-pointer list-none text-sm font-semibold text-slate-600 hover:text-brand-700 [&::-webkit-details-marker]:hidden">
+        Advanced settings <span class="float-right transition-transform group-open:rotate-45">+</span>
+      </summary>
+      <div class="mt-5 border-t border-slate-100 pt-5">
+        <div class="mb-4 flex flex-wrap gap-2">
+          <button id="preset-90" class="btn-secondary text-xs">Last 90 days</button>
+          <button id="preset-year" class="btn-secondary text-xs">Last 12 months</button>
+          <button id="preset-all" class="btn-secondary text-xs">Everything (since 2020)</button>
+        </div>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <label class="block text-xs font-semibold text-slate-500">Appointments from
+            <input type="date" id="set-appt-from" class="input mt-1.5" />
+          </label>
+          <label class="block text-xs font-semibold text-slate-500">Sales from
+            <input type="date" id="set-sale-from" class="input mt-1.5" />
+          </label>
+          <label class="block text-xs font-semibold text-slate-500">Location IDs (comma-separated)
+            <input type="text" id="set-locations" class="input mt-1.5" placeholder="1" />
+          </label>
+          <label class="block text-xs font-semibold text-slate-500">Look ahead (months)
+            <input type="number" id="set-forward-months" min="0" max="24" class="input mt-1.5" />
+          </label>
+          <label class="block text-xs font-semibold text-slate-500">Appointment window (days)
+            <input type="number" id="set-window-days" min="1" max="366" class="input mt-1.5" />
+          </label>
+          <label class="block text-xs font-semibold text-slate-500">Sales window (days)
+            <input type="number" id="set-sales-window-days" min="1" max="62" class="input mt-1.5" />
+          </label>
+          <label class="flex items-center gap-2 text-xs font-semibold text-slate-500 sm:col-span-2">
+            <input type="checkbox" id="set-keep-windows" class="h-4 w-4 accent-brand-500" />
+            Keep raw appointment windows (debug log)
+          </label>
+          <label class="block text-xs font-semibold text-slate-500">Request transport
+            <select id="set-transport" class="input mt-1.5">
+              <option value="auto">Auto (recommended)</option>
+              <option value="tab">Via MangoMint tab only</option>
+              <option value="sw">Service worker only</option>
+            </select>
+          </label>
+        </div>
+        <div class="mt-4 flex items-center gap-3">
+          <button id="btn-save-settings" class="btn-primary">Save settings</button>
+          <span id="settings-saved" class="text-xs text-slate-400"></span>
+        </div>
+        <p id="learned-info" class="mt-3 text-[11px] text-slate-400"></p>
 
-    <section class="card danger">
-      <h2>Danger zone</h2>
-      <button id="btn-clear-data" class="btn btn-danger">Clear all stored data</button>
-    </section>
+        <div class="mt-6 border-t border-slate-100 pt-5">
+          <button id="btn-clear-data" class="btn-danger">Delete all stored data</button>
+          <p class="mt-2 text-[11px] text-slate-400">Removes the local copy of your appointments and sales from this browser.</p>
+        </div>
+      </div>
+    </details>
 
-    <section class="card">
-      <h2>Log <button id="btn-clear-logs" class="btn btn-small">Clear</button></h2>
-      <pre id="log-view" class="log-view mono"></pre>
-    </section>
+    <!-- LOG -->
+    <details class="card group">
+      <summary class="cursor-pointer list-none text-sm font-semibold text-slate-600 hover:text-brand-700 [&::-webkit-details-marker]:hidden">
+        Technical log <span class="float-right transition-transform group-open:rotate-45">+</span>
+      </summary>
+      <div class="mt-4 border-t border-slate-100 pt-4">
+        <div class="mb-2 text-right"><button id="btn-clear-logs" class="btn-ghost">Clear log</button></div>
+        <pre id="log-view" class="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-2xl bg-slate-900 p-4 font-mono text-[11px] leading-relaxed text-slate-300"></pre>
+      </div>
+    </details>
+
+    <p class="pb-10 text-center text-xs text-slate-400">
+      🔒 Your data never leaves this computer. KiwiBasil talks only to app.mangomint.com.
+    </p>
   </main>
 
   <script type="module" src="dashboard.js"></script>
 </body>
+
 </html>

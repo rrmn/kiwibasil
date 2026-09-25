@@ -1,21 +1,44 @@
+export type Cell = string | number | boolean | null;
+
+export interface Sheet {
+    name: string;
+    headers: string[];
+    rows: Cell[][];
+}
+
+// ---------------------------------------------------------------------------
+// Serialization helpers
+// ---------------------------------------------------------------------------
+
+/** jq @csv semantics: strings quoted ("" escape), numbers/booleans bare, null → empty. */
+export function csvEscape(v: Cell): string {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'boolean') return v ? 'true' : 'false';
+    if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
+    return '"' + v.replace(/"/g, '""') + '"';
+}
+
+export function sheetToCsv(sheet: Sheet): string {
+    const lines = [sheet.headers.map(csvEscape).join(',')];
+    for (const row of sheet.rows) lines.push(row.map(csvEscape).join(','));
+    return lines.join('\n') + '\n';
+}
+
+/** "start_at_local" → "Start (local)"; "sale_id" → "Sale ID"; "discount_pct" → "Discount %" */
+export function friendlyHeader(h: string): string {
+    const SPECIAL: Record<string, string> = {
+        id: 'ID', ids: 'IDs', uuid: 'UUID', json: 'JSON', pct: '%', mins: 'min',
+        at: 'at', url: 'URL', api: 'API',
+    };
+    const words = h.split('_').map((w) => SPECIAL[w] ?? (w ? w[0].toUpperCase() + w.slice(1) : w));
+    return words.join(' ').replace(/ at Local\b/g, ' (local)').replace(/ At Local\b/g, ' (local)');
+}
+
 // ---------------------------------------------------------------------------
 // jq primitive ports
 // ---------------------------------------------------------------------------
 
-/** jq @csv: strings quoted ("" escape), numbers/booleans bare, null → empty. */
-export function csvEscape(v: any): string {
-    if (v === null || v === undefined) return '';
-    if (typeof v === 'boolean') return v ? 'true' : 'false';
-    if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
-    if (typeof v === 'string') return '"' + v.replace(/"/g, '""') + '"';
-    return '"' + JSON.stringify(v).replace(/"/g, '""') + '"';
-}
-
-export function toCsv(rows: any[][]): string {
-    return rows.map((r) => r.map(csvEscape).join(',')).join('\n') + '\n';
-}
-
-/** jq join_values: drop null/'' → tostring → unique (jq's unique SORTS) → "; " */
+/** jq join_values: drop null/'' → tostring → unique (sorted) → "; " */
 export function joinValues(arr: any[]): string {
     const seen = new Set<string>();
     for (const v of arr) {
@@ -68,23 +91,17 @@ const num = (v: any): number => {
 
 const positive = (v: number) => Math.abs(v);
 
-/** process.sh money(): fixed 2-decimal string, rounded to cents. */
-export function money(v: any): string {
-    const cents = Math.round(num(v) * 100);
-    const sign = cents < 0 ? '-' : '';
-    const abs = Math.abs(cents);
-    const whole = Math.floor(abs / 100);
-    const frac = abs % 100;
-    return `${sign}${whole}.${frac < 10 ? '0' + frac : frac}`;
-}
+/** Money as a real number rounded to cents — Excel can sum these. */
+const moneyNum = (v: any): number => Math.round(num(v) * 100) / 100;
 
 // ---------------------------------------------------------------------------
 // Appointments
 // ---------------------------------------------------------------------------
 
-export function generateAppointmentsCsv(appts: any[], staffById: Record<string, any>): string {
-    const rows: any[][] = [
-        [
+export function appointmentsSheet(appts: any[], staffById: Record<string, any>): Sheet {
+    const sheet: Sheet = {
+        name: 'Appointments',
+        headers: [
             'appointment_id', 'start_at_local', 'end_at_local', 'duration_mins', 'workflow_status',
             'sale_id', 'location_id', 'appointment_group_id', 'total_price', 'part_count',
             'service_ids', 'staff_ids', 'staff_names', 'additional_staff_ids', 'additional_staff_names',
@@ -102,7 +119,8 @@ export function generateAppointmentsCsv(appts: any[], staffById: Record<string, 
             'open_conversation_id', 'self_check_in_clicked_at', 'self_check_in_staff_ready_sent_at',
             'waiting_status_start_at', 'fetched_via_staff_ids', 'fetched_via_staff_names',
         ],
-    ];
+        rows: [],
+    };
 
     for (const a of appts) {
         const parts: any[] = a.appointmentParts ?? [];
@@ -112,7 +130,7 @@ export function generateAppointmentsCsv(appts: any[], staffById: Record<string, 
         const endAtLocal = ends.length === 0 ? null : ends.reduce((m, x) => (x > m ? x : m));
         const duration = parts.length === 0 ? 0 : parts.reduce((s, p) => s + (p.durationInMins ?? 0), 0);
 
-        rows.push([
+        sheet.rows.push([
             a.id ?? a._appointmentId,
             a.startAtLocal ?? null,
             endAtLocal,
@@ -174,12 +192,13 @@ export function generateAppointmentsCsv(appts: any[], staffById: Record<string, 
             joinValues(a._fetchedViaStaffNames ?? []),
         ]);
     }
-    return toCsv(rows);
+    return sheet;
 }
 
-export function generateAppointmentPartsCsv(appts: any[], staffById: Record<string, any>): string {
-    const rows: any[][] = [
-        [
+export function appointmentPartsSheet(appts: any[], staffById: Record<string, any>): Sheet {
+    const sheet: Sheet = {
+        name: 'Appointment Services',
+        headers: [
             'appointment_id', 'appointment_start_at_local', 'workflow_status', 'sale_id', 'location_id',
             'client_id', 'client_name', 'part_index', 'part_start_at_local', 'part_end_at_local',
             'duration_mins', 'processing_time_duration', 'finishing_time_duration',
@@ -188,12 +207,13 @@ export function generateAppointmentPartsCsv(appts: any[], staffById: Record<stri
             'additional_staff_requested_type', 'price', 'user_adjusted_time', 'resource_ids',
             'service_option_ids', 'service_addon_count', 'service_customization_count',
         ],
-    ];
+        rows: [],
+    };
 
     for (const a of appts) {
         const parts: any[] = a.appointmentParts ?? [];
         parts.forEach((part, idx) => {
-            rows.push([
+            sheet.rows.push([
                 a.id ?? a._appointmentId,
                 a.startAtLocal ?? null,
                 a.workflowStatus ?? null,
@@ -225,16 +245,17 @@ export function generateAppointmentPartsCsv(appts: any[], staffById: Record<stri
             ]);
         });
     }
-    return toCsv(rows);
+    return sheet;
 }
 
 // ---------------------------------------------------------------------------
 // Sales
 // ---------------------------------------------------------------------------
 
-export function generateSalesCsv(salesDetails: any[]): string {
-    const rows: any[][] = [
-        [
+export function salesSheet(salesDetails: any[]): Sheet {
+    const sheet: Sheet = {
+        name: 'Sales',
+        headers: [
             'sale_id', 'sale_date', 'created_at', 'updated_at', 'closed_at', 'created_by',
             'created_by_full_name', 'closed_by', 'closed_by_full_name', 'location_id', 'client_id',
             'client_first_name', 'client_last_name', 'client_email', 'client_phone', 'client_source',
@@ -244,7 +265,8 @@ export function generateSalesCsv(salesDetails: any[]): string {
             'transaction_sum_total', 'remaining_balance', 'refund_count', 'refund_transaction_total',
             'has_unpaid_balance', 'empty_sale', 'voided_at', 'is_group_sale', 'group_id', 'notes',
         ],
-    ];
+        rows: [],
+    };
 
     for (const rec of salesDetails) {
         const d = rec.saleData ?? {};
@@ -255,7 +277,7 @@ export function generateSalesCsv(salesDetails: any[]): string {
         const assoc: Record<string, string> = d.associatedStaffNamesById ?? {};
         const refunds = txs.filter((t) => t.transactionType === 'Refund');
 
-        rows.push([
+        sheet.rows.push([
             s.id ?? null,
             s.saleDate ?? null,
             s.createdAt ?? null,
@@ -303,26 +325,28 @@ export function generateSalesCsv(salesDetails: any[]): string {
             s.notes ?? null,
         ]);
     }
-    return toCsv(rows);
+    return sheet;
 }
 
-export function generateSaleLinesCsv(salesDetails: any[]): string {
-    const rows: any[][] = [
-        [
+export function saleLinesSheet(salesDetails: any[]): Sheet {
+    const sheet: Sheet = {
+        name: 'Sale Items',
+        headers: [
             'sale_id', 'sale_date', 'line_id', 'line_uuid', 'line_type', 'appointment_id', 'staff_id',
             'staff_name', 'additional_staff_id', 'additional_staff_name', 'name', 'service_id',
             'product_id', 'price', 'custom_price', 'quantity', 'discount_pct', 'tax_pct', 'offer_id',
             'offer_name', 'offer_discount_pct', 'offer_discount_amount', 'guest_client_full_name',
             'package_credit', 'has_manual_price_override', 'raw_line_json',
         ],
-    ];
+        rows: [],
+    };
 
     for (const rec of salesDetails) {
         const d = rec.saleData ?? {};
         const s = d.sale ?? {};
         const assoc: Record<string, string> = d.associatedStaffNamesById ?? {};
         for (const line of d.lines?.list ?? []) {
-            rows.push([
+            sheet.rows.push([
                 s.id ?? null,
                 s.saleDate ?? null,
                 line.id ?? null,
@@ -352,19 +376,21 @@ export function generateSaleLinesCsv(salesDetails: any[]): string {
             ]);
         }
     }
-    return toCsv(rows);
+    return sheet;
 }
 
-export function generateTransactionsCsv(salesDetails: any[]): string {
-    const rows: any[][] = [
-        [
+export function transactionsSheet(salesDetails: any[]): Sheet {
+    const sheet: Sheet = {
+        name: 'Transactions',
+        headers: [
             'sale_id', 'sale_date', 'transaction_id', 'sale_payment_id', 'created_at', 'transaction_type',
             'amount', 'channel', 'processor', 'method', 'other_sub_method', 'transaction_method',
             'transaction_other_method', 'reference', 'refund_id', 'refunded_transaction_id',
             'refunded_transaction_sale_id', 'card_brand', 'card_last4', 'card_present', 'is_deposit',
             'merchant_display_name', 'raw_transaction_json',
         ],
-    ];
+        rows: [],
+    };
 
     for (const rec of salesDetails) {
         const d = rec.saleData ?? {};
@@ -374,7 +400,7 @@ export function generateTransactionsCsv(salesDetails: any[]): string {
         );
         for (const tx of Object.values(d.saleTransactions?.byId ?? {}) as any[]) {
             const payment = tx.salePaymentId == null ? {} : paymentById[String(tx.salePaymentId)] ?? {};
-            rows.push([
+            sheet.rows.push([
                 s.id ?? null,
                 s.saleDate ?? null,
                 tx.transactionId ?? null,
@@ -401,25 +427,27 @@ export function generateTransactionsCsv(salesDetails: any[]): string {
             ]);
         }
     }
-    return toCsv(rows);
+    return sheet;
 }
 
-export function generatePaymentsCsv(salesDetails: any[]): string {
-    const rows: any[][] = [
-        [
+export function paymentsSheet(salesDetails: any[]): Sheet {
+    const sheet: Sheet = {
+        name: 'Payments',
+        headers: [
             'sale_id', 'sale_date', 'payment_id', 'sale_payment_type', 'payment_method', 'payment_channel',
             'amount', 'completed', 'voided_at', 'failed_at', 'failed_error', 'refunded_amount',
             'other_sub_method', 'card_present', 'card_brand', 'card_last4', 'card_exp_month',
             'card_exp_year', 'merchant_display_name', 'client_saved_card_id', 'tip_amount', 'is_deposit',
             'is_zero_dollar_payment', 'mt_status', 'cp_flow_status', 'cash_drawer_name', 'raw_payment_json',
         ],
-    ];
+        rows: [],
+    };
 
     for (const rec of salesDetails) {
         const d = rec.saleData ?? {};
         const s = d.sale ?? {};
         for (const payment of d.payments?.list ?? []) {
-            rows.push([
+            sheet.rows.push([
                 s.id ?? null,
                 s.saleDate ?? null,
                 payment.id ?? null,
@@ -450,17 +478,21 @@ export function generatePaymentsCsv(salesDetails: any[]): string {
             ]);
         }
     }
-    return toCsv(rows);
+    return sheet;
 }
 
-export function generateGratuitiesCsv(salesDetails: any[]): string {
-    const rows: any[][] = [['sale_id', 'sale_date', 'gratuity_id', 'staff_id', 'staff_name', 'amount']];
+export function gratuitiesSheet(salesDetails: any[]): Sheet {
+    const sheet: Sheet = {
+        name: 'Tips',
+        headers: ['sale_id', 'sale_date', 'gratuity_id', 'staff_id', 'staff_name', 'amount'],
+        rows: [],
+    };
     for (const rec of salesDetails) {
         const d = rec.saleData ?? {};
         const s = d.sale ?? {};
         const assoc: Record<string, string> = d.associatedStaffNamesById ?? {};
         for (const tip of d.gratuities?.list ?? []) {
-            rows.push([
+            sheet.rows.push([
                 s.id ?? null,
                 s.saleDate ?? null,
                 tip.id ?? null,
@@ -470,24 +502,28 @@ export function generateGratuitiesCsv(salesDetails: any[]): string {
             ]);
         }
     }
-    return toCsv(rows);
+    return sheet;
 }
 
-export function generateRefundsCsv(salesDetails: any[]): string {
-    const rows: any[][] = [['sale_id', 'sale_date', 'refund_json']];
+export function refundsSheet(salesDetails: any[]): Sheet {
+    const sheet: Sheet = {
+        name: 'Refunds',
+        headers: ['sale_id', 'sale_date', 'refund_json'],
+        rows: [],
+    };
     for (const rec of salesDetails) {
         const d = rec.saleData ?? {};
         const s = d.sale ?? {};
         for (const refund of d.refunds ?? []) {
-            rows.push([s.id ?? null, s.saleDate ?? null, JSON.stringify(refund)]);
+            sheet.rows.push([s.id ?? null, s.saleDate ?? null, JSON.stringify(refund)]);
         }
     }
-    return toCsv(rows);
+    return sheet;
 }
 
 // ---------------------------------------------------------------------------
-// Processed report (mangomint-process.sh) — appointment_status/sale_status
-// headers are disambiguated (the bash version had "status" twice).
+// Processed report (mangomint-process.sh) — "status" split into
+// appointment_status / sale_status; money is numeric (Excel-summable).
 // ---------------------------------------------------------------------------
 
 function serviceRevenue(line: any): number {
@@ -513,20 +549,22 @@ function productRevenue(line: any): number {
     return v < 0 ? 0 : v;
 }
 
-export function generateProcessedCsv(salesDetails: any[], appointments: any[]): string {
+export function processedSheet(salesDetails: any[], appointments: any[]): Sheet {
     const appointmentsById = new Map<string, any>();
     for (const a of appointments) {
         const id = a.id ?? a._appointmentId;
         if (id != null) appointmentsById.set(String(id), a);
     }
 
-    const rows: any[][] = [
-        [
+    const sheet: Sheet = {
+        name: 'Sales Report',
+        headers: [
             'id', 'date_sales', 'date_appointment', 'appointment_status', 'sales_channel', 'client_name',
             'staff_name', 'service_revenue', 'retail_revenue', 'tip_revenue', 'net_revenue',
             'gross_revenue', 'payment_total', 'refunded_total', 'sale_status',
         ],
-    ];
+        rows: [],
+    };
 
     for (const rec of salesDetails) {
         const data = rec.saleData ?? {};
@@ -611,7 +649,7 @@ export function generateProcessedCsv(salesDetails: any[], appointments: any[]): 
                                 ? 'Unpaid Balance'
                                 : 'Closed';
 
-        rows.push([
+        sheet.rows.push([
             sale.id ?? null,
             sale.saleDate ?? null,
             appointmentDates,
@@ -619,15 +657,15 @@ export function generateProcessedCsv(salesDetails: any[], appointments: any[]): 
             salesChannel,
             clientName,
             staffNames,
-            money(serviceRev),
-            money(retailRev),
-            money(tipRevenue),
-            money(netRevenue),
-            money(grossRevenue),
-            money(paymentTotal),
-            money(refundedTotal),
+            moneyNum(serviceRev),
+            moneyNum(retailRev),
+            moneyNum(tipRevenue),
+            moneyNum(netRevenue),
+            moneyNum(grossRevenue),
+            moneyNum(paymentTotal),
+            moneyNum(refundedTotal),
             saleStatus,
         ]);
     }
-    return toCsv(rows);
+    return sheet;
 }

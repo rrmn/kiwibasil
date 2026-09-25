@@ -1,6 +1,6 @@
 {
-  "name": "mangomint-exporter",
-  "version": "1.0.0",
+  "name": "kiwibasil-mangomint-export",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
   },
   "devDependencies": {
     "@types/chrome": "^0.0.287",
+    "tailwindcss": "3.4.17",
     "typescript": "^5.6.0"
   }
 }

@@ -3,29 +3,38 @@
 
 <head>
     <meta charset="utf-8" />
-    <link rel="stylesheet" href="popup.css" />
+    <link rel="stylesheet" href="../styles.css" />
 </head>
 
-<body>
-    <div class="header">
-        <div class="logo">M</div>
-        <div class="title">MangoMint Exporter</div>
-        <div id="session-dot" class="dot dot-muted" title=""></div>
+<body class="w-[320px] bg-white font-sans text-slate-800 antialiased">
+    <div class="flex items-center gap-2.5 border-b border-slate-100 p-4 pb-3">
+        <span class="text-xl leading-none">🥝🌿</span>
+        <div class="min-w-0 flex-1">
+            <div class="bg-gradient-to-r from-lime-500 to-emerald-500 bg-clip-text text-sm font-black leading-tight tracking-wide text-transparent">KiwiBasil</div>
+            <div class="text-[11px] leading-tight text-slate-500">MangoMint → Excel</div>
+        </div>
+        <span id="popup-dot" class="h-2.5 w-2.5 rounded-full bg-slate-300" title=""></span>
     </div>
 
-    <div id="popup-status" class="status">Checking…</div>
-    <div id="popup-counts" class="counts"></div>
+    <div class="space-y-3 p-4">
+        <div id="popup-status" class="text-xs text-slate-500">Checking…</div>
 
-    <div class="progress">
-        <div id="popup-progress" class="progress-bar" style="width:0%"></div>
-    </div>
-    <div id="popup-job" class="job"></div>
+        <div id="popup-progress-wrap" class="hidden">
+            <div class="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                <div id="popup-bar" class="h-full rounded-full bg-gradient-to-r from-lime-400 to-brand-500 transition-all duration-500" style="width: 0%"></div>
+            </div>
+            <div id="popup-job" class="mt-1.5 text-[11px] text-slate-500"></div>
+        </div>
 
-    <div class="actions">
-        <button id="btn-sync" class="btn btn-primary">Sync All</button>
-        <button id="btn-pause-resume" class="btn hidden">Pause</button>
+        <div class="flex gap-2">
+            <button id="btn-sync" class="btn-primary flex-1">Sync data</button>
+            <button id="btn-pause-resume" class="btn-secondary hidden">Pause</button>
+        </div>
+
+        <button id="btn-download" class="btn-secondary w-full">Download Excel</button>
+        <div id="popup-msg" class="min-h-[14px] text-center text-[11px] text-slate-400"></div>
+        <button id="btn-open-dash" class="w-full text-center text-xs font-semibold text-brand-600 hover:text-brand-700">Open dashboard →</button>
     </div>
-    <button id="btn-open-dash" class="btn btn-wide">Open Dashboard</button>
 
     <script type="module" src="popup.js"></script>
 </body>

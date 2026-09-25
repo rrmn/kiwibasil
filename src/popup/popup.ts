@@ -1,7 +1,28 @@
-import type { StateSnapshot } from '../types.js';
+import type { StateSnapshot, SyncJob } from '../types.js';
+import { EXCEL_SHEETS, downloadExcel } from '../lib/export.js';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const send = <T = any>(msg: any): Promise<T> => chrome.runtime.sendMessage(msg);
+
+function overallPercent(job: SyncJob): number {
+    const both = job.steps.appointments && job.steps.sales;
+    const staffN = Math.max(1, job.staffIds.length);
+    const detN = Math.max(1, job.detailIds.length);
+    if (job.status === 'done' || job.phase === 'done') return 100;
+    switch (job.phase) {
+        case 'staff': return 2;
+        case 'appointments': {
+            const p = (job.staffIndex / staffN) * 100;
+            return both ? Math.round(2 + p * 0.58) : Math.round(2 + p * 0.98);
+        }
+        case 'sales-index': return both ? 62 : 10;
+        case 'sales-details': {
+            const p = (job.detailIndex / detN) * 100;
+            return both ? Math.round(70 + p * 0.3) : Math.round(15 + p * 0.85);
+        }
+        default: return 0;
+    }
+}
 
 async function refresh(): Promise<void> {
     let state: StateSnapshot;
@@ -12,51 +33,45 @@ async function refresh(): Promise<void> {
     }
     if (!state?.ok) return;
 
-    const dot = $('session-dot');
-    if (!state.session) {
-        dot.className = 'dot dot-err';
+    const dot = $('popup-dot');
+    const connected = !!state.session && !state.session.expired;
+    if (!connected) {
+        dot.className = 'h-2.5 w-2.5 rounded-full bg-red-400';
         dot.title = 'Not logged in';
         $('popup-status').textContent = 'Not logged in — open app.mangomint.com';
     } else {
-        dot.className = state.session.expired ? 'dot dot-err' : 'dot dot-ok';
-        dot.title = `Account ${state.session.cid}`;
-        $('popup-status').textContent = `Account ${state.session.cid} · user ${state.session.uid}`;
+        dot.className = 'h-2.5 w-2.5 rounded-full bg-brand-500';
+        dot.title = `Account ${state.session!.cid}`;
+        $('popup-status').textContent =
+            `Account ${state.session!.cid} · ${state.counts.appointments.toLocaleString()} appointments · ${state.counts.sales.toLocaleString()} sales`;
     }
-
-    $('popup-counts').textContent =
-        `${state.counts.appointments} appointments · ${state.counts.sales} sales`;
 
     const job = state.job;
+    const wrap = $('popup-progress-wrap');
+    const bar = $('popup-bar') as HTMLElement;
     const jobEl = $('popup-job');
-    const bar = $('popup-progress') as HTMLElement;
-    let pct = 0;
-    let text = 'Idle';
-    if (job) {
-        if (job.phase === 'appointments' && job.staffIds.length > 0) {
-            pct = Math.round((job.staffIndex / job.staffIds.length) * 100);
-            text = `Appointments: staff ${job.staffIndex}/${job.staffIds.length}`;
-        } else if (job.phase === 'sales-index') {
-            text = `Sales index: ${job.saleIds.length} IDs found`;
-        } else if (job.phase === 'sales-details' && job.detailIds.length > 0) {
-            pct = Math.round((job.detailIndex / job.detailIds.length) * 100);
-            text = `Sale details: ${job.detailIndex}/${job.detailIds.length}`;
-        } else if (job.status === 'done') {
-            pct = 100;
-            text = 'Done';
-        }
-        if (job.status === 'error') text = `Error: ${job.error ?? ''}`;
+
+    if (job && job.status !== 'done') {
+        wrap.classList.remove('hidden');
+        bar.style.width = `${overallPercent(job)}%`;
+        let text = 'Working…';
+        if (job.phase === 'appointments') text = `Appointments · person ${Math.min(job.staffIndex + 1, job.staffIds.length)} of ${job.staffIds.length}`;
+        else if (job.phase === 'sales-index') text = `Finding sales · ${job.saleIds.length} found`;
+        else if (job.phase === 'sales-details') text = `Sale details · ${job.detailIndex} of ${job.detailIds.length}`;
+        else if (job.phase === 'staff') text = 'Reading team list…';
         if (job.status === 'paused') text = `Paused — ${text}`;
+        if (job.status === 'error') text = job.authBlocked ? 'Login expired — log in again, then continue' : (job.error ?? 'Error');
+        jobEl.textContent = text;
+    } else {
+        wrap.classList.add('hidden');
     }
-    bar.style.width = `${pct}%`;
-    jobEl.textContent = text;
 
     const running = job?.status === 'running';
-    const pausable = running;
     const resumable = job?.status === 'paused' || job?.status === 'error';
     const pauseBtn = $('btn-pause-resume');
-    pauseBtn.classList.toggle('hidden', !pausable && !resumable);
-    pauseBtn.textContent = pausable ? 'Pause' : 'Resume';
-    ($('btn-sync') as HTMLButtonElement).disabled = !state.session || running;
+    pauseBtn.classList.toggle('hidden', !running && !resumable);
+    pauseBtn.textContent = running ? 'Pause' : 'Continue';
+    ($('btn-sync') as HTMLButtonElement).disabled = !connected || running;
 }
 
 $('btn-sync').addEventListener('click', () =>
@@ -67,6 +82,17 @@ $('btn-pause-resume').addEventListener('click', () => {
 });
 $('btn-open-dash').addEventListener('click', () =>
     void chrome.tabs.create({ url: chrome.runtime.getURL('dashboard/dashboard.html') }));
+
+$('btn-download').addEventListener('click', () => {
+    $('popup-msg').textContent = 'Building Excel…';
+    void (async () => {
+        const saved = (await chrome.storage.local.get('mm-sheet-selection'))['mm-sheet-selection'];
+        const ids: string[] = Array.isArray(saved) && saved.length > 0
+            ? saved
+            : EXCEL_SHEETS.filter((s) => s.defaultSelected).map((s) => s.id);
+        await downloadExcel(ids, (m) => { $('popup-msg').textContent = m; });
+    })().catch((e) => { $('popup-msg').textContent = `Failed: ${e?.message ?? e}`; });
+});
 
 void refresh();
 setInterval(refresh, 1000);

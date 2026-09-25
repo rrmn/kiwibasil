@@ -2,25 +2,121 @@ import type { LearnedHeaders, Settings, SyncJob } from '../types.js';
 import { DEFAULT_SETTINGS } from '../types.js';
 
 const DB_NAME = 'mangomint-exporter';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+
+const STORES: Record<string, IDBObjectStoreParameters> = {
+    meta: {},
+    staff: {},
+    appointments: { keyPath: '_id' },
+    sales: { keyPath: '_id' },
+    windows: { autoIncrement: true },
+};
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
-export function openDb(): Promise<IDBDatabase> {
-    if (dbPromise) return dbPromise;
-    dbPromise = new Promise((resolve, reject) => {
-        const req = indexedDB.open(DB_NAME, DB_VERSION);
+function deleteDatabase(): Promise<void> {
+    return new Promise((resolve) => {
+        try {
+            const req = indexedDB.deleteDatabase(DB_NAME);
+            req.onsuccess = () => resolve();
+            req.onerror = () => resolve();
+            req.onblocked = () => resolve(); // best-effort; the retry surfaces a clear error
+        } catch {
+            resolve();
+        }
+    });
+}
+
+function openOnce(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        let req: IDBOpenDBRequest;
+        try {
+            req = indexedDB.open(DB_NAME, DB_VERSION);
+        } catch (e) {
+            reject(e);
+            return;
+        }
+
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            reject(
+                new Error(
+                    'Local database is blocked by another open tab. Close other KiwiBasil tabs/windows and reload this page.',
+                ),
+            );
+        }, 8000);
+
         req.onupgradeneeded = () => {
             const db = req.result;
-            if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
-            if (!db.objectStoreNames.contains('staff')) db.createObjectStore('staff');
-            if (!db.objectStoreNames.contains('appointments')) db.createObjectStore('appointments', { keyPath: '_id' });
-            if (!db.objectStoreNames.contains('sales')) db.createObjectStore('sales', { keyPath: '_id' });
-            if (!db.objectStoreNames.contains('windows')) db.createObjectStore('windows', { autoIncrement: true });
+            const tx = req.transaction!;
+            for (const [name, spec] of Object.entries(STORES)) {
+                let recreate = !db.objectStoreNames.contains(name);
+                if (!recreate) {
+                    // Self-heal: verify the existing store's configuration actually matches.
+                    try {
+                        const os = tx.objectStore(name);
+                        const keyPathMatches = (spec.keyPath ?? null) === (os.keyPath ?? null);
+                        const autoIncMatches = (spec.autoIncrement ?? false) === os.autoIncrement;
+                        if (!keyPathMatches || !autoIncMatches) recreate = true;
+                    } catch {
+                        recreate = true;
+                    }
+                }
+                if (recreate) {
+                    // Data is a re-syncable local cache — safe to rebuild a malformed store.
+                    if (db.objectStoreNames.contains(name)) db.deleteObjectStore(name);
+                    db.createObjectStore(name, spec);
+                }
+            }
         };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+
+        req.onsuccess = () => {
+            if (settled) {
+                try { req.result.close(); } catch { /* ignore */ }
+                return;
+            }
+            settled = true;
+            clearTimeout(timer);
+            const db = req.result;
+            // Never let this connection block future upgrades from other pages.
+            db.onversionchange = () => {
+                try { db.close(); } catch { /* ignore */ }
+                dbPromise = null;
+            };
+            resolve(db);
+        };
+
+        req.onerror = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(req.error ?? new Error('Failed to open the local database.'));
+        };
+
+        req.onblocked = () => {
+            // Keep waiting — the timeout above produces a user-actionable error.
+        };
     });
+}
+
+export function openDb(): Promise<IDBDatabase> {
+    if (dbPromise) return dbPromise;
+    dbPromise = (async () => {
+        try {
+            return await openOnce();
+        } catch {
+            // Recovery: the on-disk database is unusable — wipe and recreate it.
+            try {
+                await deleteDatabase();
+                return await openOnce();
+            } catch (e2) {
+                dbPromise = null;
+                throw e2;
+            }
+        }
+    })();
     return dbPromise;
 }
 
@@ -41,6 +137,7 @@ export async function getMeta<T = any>(key: string): Promise<T | undefined> {
     return (await req((await store('meta', 'readonly')).get(key))) as T | undefined;
 }
 export async function setMeta(key: string, value: any): Promise<void> {
+    if (value === undefined) throw new Error(`setMeta('${key}'): value is undefined`);
     await req((await store('meta', 'readwrite')).put(value, key));
 }
 export async function deleteMeta(key: string): Promise<void> {
@@ -100,9 +197,18 @@ export async function putAppointmentsMerged(recs: any[]): Promise<void> {
         const step = (): void => {
             if (i >= recs.length) return;
             const rec = recs[i++];
+            if (rec?._id == null) {
+                reject(new Error('Appointment record is missing its internal ID (_id).'));
+                return;
+            }
             const g = os.get(rec._id);
             g.onsuccess = () => {
-                os.put(mergeAppointment(g.result, rec));
+                try {
+                    os.put(mergeAppointment(g.result, rec));
+                } catch (e) {
+                    reject(e);
+                    return;
+                }
                 step();
             };
             g.onerror = () => reject(g.error);
@@ -127,6 +233,7 @@ export async function getAllAppointments(): Promise<any[]> {
 
 // ---- sales ---------------------------------------------------------------
 export async function putSale(rec: any): Promise<void> {
+    if (rec?._id == null) throw new Error('Sale record is missing its internal ID (_id).');
     await req((await store('sales', 'readwrite')).put(rec));
 }
 

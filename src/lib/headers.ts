@@ -47,7 +47,9 @@ export function registerHeaderCapture(): void {
                     capturedAt: Date.now(),
                 };
                 await setMeta('learnedHeaders', merged);
-            })();
+            })().catch(() => {
+                /* header capture is best-effort — never surface as an uncaught error */
+            });
         },
         { urls: ['https://app.mangomint.com/api/*'] },
         ['requestHeaders'],

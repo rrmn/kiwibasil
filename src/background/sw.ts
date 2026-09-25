@@ -8,14 +8,27 @@ import type { Settings, StateSnapshot } from '../types.js';
 
 registerHeaderCapture();
 
-chrome.alarms.create('mm-watchdog', { periodInMinutes: 1 });
+const WATCHDOG = 'mm-watchdog';
+chrome.alarms.create(WATCHDOG, { periodInMinutes: 1 });
+
+/** Fire-and-forget resume, but never an uncaught rejection. */
+const resumeSafely = (): void => {
+    void jobs.maybeRun().catch((e) => {
+        void log('error', `Background resume failed: ${String((e as Error)?.message ?? e)}`);
+    });
+};
+
 chrome.alarms.onAlarm.addListener((alarm) => {
-    if (alarm.name === 'mm-watchdog') void jobs.maybeRun();
+    if (alarm.name === WATCHDOG) resumeSafely();
 });
-chrome.runtime.onStartup.addListener(() => void jobs.maybeRun());
-chrome.runtime.onInstalled.addListener(() => void jobs.maybeRun());
+chrome.runtime.onStartup.addListener(resumeSafely);
+chrome.runtime.onInstalled.addListener(resumeSafely);
 // If the SW was killed mid-job, resume immediately on next wake.
-void jobs.maybeRun();
+resumeSafely();
+
+function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+    return Promise.race([p, new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
+}
 
 async function getState(): Promise<StateSnapshot> {
     const [session, settings, job, apptCount, saleCount, windowCount, learned, hasTab] = await Promise.all([
@@ -65,7 +78,16 @@ function validateSettings(s: Partial<Settings>): Settings {
 async function handleMessage(msg: any): Promise<any> {
     switch (msg?.type) {
         case 'get-state':
-            return getState();
+            // Never let a stuck database leave the dashboard hanging on "Checking…".
+            return withTimeout(
+                getState(),
+                10000,
+                {
+                    ok: false,
+                    error:
+                        'The local database is not responding. Close other KiwiBasil tabs/windows, reload the extension at chrome://extensions, then refresh this page.',
+                } as unknown as StateSnapshot,
+            );
 
         case 'get-logs':
             return { ok: true, logs: await getLogs() };
@@ -121,7 +143,11 @@ async function handleMessage(msg: any): Promise<any> {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     handleMessage(msg)
-        .then(sendResponse)
-        .catch((e) => sendResponse({ ok: false, error: String(e?.message ?? e) }));
+        .then((resp) => {
+            try { sendResponse(resp); } catch { /* port closed */ }
+        })
+        .catch((e) => {
+            try { sendResponse({ ok: false, error: String(e?.message ?? e) }); } catch { /* port closed */ }
+        });
     return true; // async response
 });
