@@ -6,19 +6,26 @@ const send = <T = any>(msg: any): Promise<T> => chrome.runtime.sendMessage(msg);
 
 function overallPercent(job: SyncJob): number {
     const both = job.steps.appointments && job.steps.sales;
+    const aOnly = job.steps.appointments && !job.steps.sales;
     const staffN = Math.max(1, job.staffIds.length);
     const detN = Math.max(1, job.detailIds.length);
+    const cliN = Math.max(1, job.clientsTotal);
+    const cliP = Math.min(1, job.stats.clientsFetched / cliN);
     if (job.status === 'done' || job.phase === 'done') return 100;
     switch (job.phase) {
         case 'staff': return 2;
         case 'appointments': {
             const p = (job.staffIndex / staffN) * 100;
-            return both ? Math.round(2 + p * 0.58) : Math.round(2 + p * 0.98);
+            return both ? Math.round(2 + p * 0.53) : Math.round(2 + p * 0.94);
         }
-        case 'sales-index': return both ? 62 : 10;
+        case 'sales-index': return both ? 57 : 10;
         case 'sales-details': {
             const p = (job.detailIndex / detN) * 100;
-            return both ? Math.round(70 + p * 0.3) : Math.round(15 + p * 0.85);
+            return both ? Math.round(60 + p * 0.37) : aOnly ? 97 : Math.round(12 + p * 0.84);
+        }
+        case 'clients': {
+            const p = Math.round(cliP * 100);
+            return both ? Math.min(99, 97 + Math.round(p * 0.02)) : Math.min(99, 96 + Math.round(p * 0.03));
         }
         default: return 0;
     }
@@ -54,6 +61,7 @@ async function refresh(): Promise<void> {
         const lines: string[] = [];
         if (appts.to) lines.push(`${fmtDate(appts.from)} → ${fmtDate(appts.to)} · ${state.counts.appointments.toLocaleString()} appointments`);
         if (sales.to) lines.push(`${fmtDate(sales.from)} → ${fmtDate(sales.to)} · ${state.counts.sales.toLocaleString()} sales`);
+        if (state.counts.clients > 0) lines.push(`${state.counts.clients.toLocaleString()} clients`);
         $('popup-status').textContent = lines.length > 0
             ? lines.join('\n')
             : `Account ${state.session!.cid}, nothing synced yet`;
@@ -72,6 +80,7 @@ async function refresh(): Promise<void> {
         if (job.phase === 'appointments') text = `Appointments, person ${Math.min(job.staffIndex + 1, job.staffIds.length)} of ${job.staffIds.length}`;
         else if (job.phase === 'sales-index') text = `Finding sales, ${job.saleIds.length} found`;
         else if (job.phase === 'sales-details') text = `Sale details, ${job.detailIndex} of ${job.detailIds.length}`;
+        else if (job.phase === 'clients') text = job.clientsTotal > 0 ? `Clients, ${job.stats.clientsFetched} of ${job.clientsTotal}` : 'Saving client list…';
         else if (job.phase === 'staff') text = 'Reading team list…';
         if (job.status === 'paused') text = `Paused, ${text.toLowerCase()}`;
         if (job.status === 'error') text = job.authBlocked ? 'Login expired, log in again, then continue' : (job.error ?? 'Error');

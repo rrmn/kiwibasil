@@ -58,13 +58,14 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 async function getState(): Promise<StateSnapshot> {
-    const [session, settings, job, apptCount, saleCount, windowCount, learned, hasTab, apptRange, saleRange, columnPrefs] =
+    const [session, settings, job, apptCount, saleCount, clientCount, windowCount, learned, hasTab, apptRange, saleRange, columnPrefs] =
         await Promise.all([
             getSession(),
             getSettings(),
             getJob(),
             count('appointments'),
             count('sales'),
+            count('clients'),
             count('windows'),
             getLearnedHeaders(),
             hasMangomintTab(),
@@ -79,7 +80,7 @@ async function getState(): Promise<StateSnapshot> {
             : null,
         settings,
         job: job ?? null,
-        counts: { appointments: apptCount, sales: saleCount, windows: windowCount },
+        counts: { appointments: apptCount, sales: saleCount, clients: clientCount, windows: windowCount },
         learned: learned ?? null,
         runnerActive: jobs.isRunnerActive(),
         hasTab,

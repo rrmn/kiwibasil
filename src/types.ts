@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS: Settings = {
     transport: 'auto',
 };
 
-export type JobPhase = 'staff' | 'appointments' | 'sales-index' | 'sales-details' | 'done';
+export type JobPhase = 'staff' | 'appointments' | 'sales-index' | 'sales-details' | 'clients' | 'done';
 export type JobStatus = 'running' | 'paused' | 'done' | 'error';
 
 export interface SyncJob {
@@ -73,9 +73,13 @@ export interface SyncJob {
     detailIds: number[];
     detailIndex: number;
 
+    // clients directory (always fetched, no date range)
+    clientsPage: number;
+    clientsTotal: number;
+
     failedSaleIds: number[];
     failedWindows: string[];
-    stats: { windows: number; appointmentObjects: number; salesFetched: number };
+    stats: { windows: number; appointmentObjects: number; salesFetched: number; clientsFetched: number };
 
     // bookkeeping for the auto-export that follows each successful run
     startedAtEpoch?: number;
@@ -88,12 +92,18 @@ export interface LogEntry {
     msg: string;
 }
 
+export interface ServiceCatalog {
+    servicesById: Record<string, { id: number; name: string; deleted?: boolean; serviceCategoryId?: number | null }>;
+    serviceCategoriesById: Record<string, { id: number; name: string; deleted?: boolean }>;
+    fetchedAt: number;
+}
+
 export interface StateSnapshot {
     ok: true;
     session: (SessionInfo & { expiresInDays: number; expired: boolean }) | null;
     settings: Settings;
     job: SyncJob | null;
-    counts: { appointments: number; sales: number; windows: number };
+    counts: { appointments: number; sales: number; clients: number; windows: number };
     learned: LearnedHeaders | null;
     runnerActive: boolean;
     hasTab: boolean;

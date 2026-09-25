@@ -1,14 +1,15 @@
-import type { LearnedHeaders, Settings, SyncJob } from '../types.js';
+import type { LearnedHeaders, ServiceCatalog, Settings, SyncJob } from '../types.js';
 import { DEFAULT_SETTINGS } from '../types.js';
 
 const DB_NAME = 'mangomint-exporter';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const STORES: Record<string, IDBObjectStoreParameters> = {
     meta: {},
     staff: {},
     appointments: { keyPath: '_id' },
     sales: { keyPath: '_id' },
+    clients: { keyPath: '_id' },
     windows: { autoIncrement: true },
 };
 
@@ -177,6 +178,13 @@ export async function saveColumnPrefs(prefs: Record<string, string[]>): Promise<
     await setMeta('columnPrefs', prefs);
 }
 
+export async function getServiceCatalog(): Promise<ServiceCatalog | undefined> {
+    return getMeta<ServiceCatalog>('serviceCatalog');
+}
+export async function saveServiceCatalog(catalog: ServiceCatalog): Promise<void> {
+    await setMeta('serviceCatalog', catalog);
+}
+
 // ---- staff ---------------------------------------------------------------
 export async function getStaff(): Promise<any | undefined> {
     return req((await store('staff', 'readonly')).get('current'));
@@ -296,6 +304,26 @@ export async function getSaleDateRange(): Promise<{ from: string | null; to: str
     return { from: min, to: max };
 }
 
+// ---- clients directory ------------------------------------------------------
+export async function putClients(recs: any[]): Promise<void> {
+    if (recs.length === 0) return;
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('clients', 'readwrite');
+        const os = tx.objectStore('clients');
+        for (const rec of recs) os.put(rec);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+    });
+}
+
+export async function getAllClients(): Promise<any[]> {
+    const all = await req((await store('clients', 'readonly')).getAll());
+    all.sort((a: any, b: any) => Number(a.id) - Number(b.id));
+    return all;
+}
+
 // ---- windows audit log ----------------------------------------------------
 export async function addWindowLog(rec: any): Promise<void> {
     await req((await store('windows', 'readwrite')).add(rec));
@@ -305,15 +333,15 @@ export async function getAllWindows(): Promise<any[]> {
 }
 
 // ---- misc ------------------------------------------------------------------
-export async function count(storeName: 'appointments' | 'sales' | 'windows'): Promise<number> {
+export async function count(storeName: 'appointments' | 'sales' | 'clients' | 'windows'): Promise<number> {
     return req((await store(storeName, 'readonly')).count());
 }
 
 export async function clearAllData(): Promise<void> {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(['appointments', 'sales', 'staff', 'windows'], 'readwrite');
-        for (const n of ['appointments', 'sales', 'staff', 'windows']) tx.objectStore(n).clear();
+        const tx = db.transaction(['appointments', 'sales', 'clients', 'staff', 'windows'], 'readwrite');
+        for (const n of ['appointments', 'sales', 'clients', 'staff', 'windows']) tx.objectStore(n).clear();
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
     });

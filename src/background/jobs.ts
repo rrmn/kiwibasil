@@ -1,9 +1,9 @@
-import type { SessionInfo, Settings, SyncJob } from '../types.js';
+import type { SessionInfo, SyncJob } from '../types.js';
 import { apiJson, AuthError } from '../lib/api.js';
 import { getSession } from '../lib/auth.js';
 import {
-    getSettings, getStaff, setStaff, getJob, saveJob,
-    putAppointmentsMerged, putSale, addWindowLog,
+    getSettings, getStaff, setStaff, getJob, saveJob, setMeta,
+    putAppointmentsMerged, putSale, putClients, addWindowLog,
 } from '../lib/db.js';
 import { log } from '../lib/log.js';
 import { dateToEpoch, epochToDate, addDaysISO } from '../lib/dates.js';
@@ -12,6 +12,7 @@ const API_APPOINTMENTS = 'https://app.mangomint.com/api/v1/appointments';
 const API_STAFF = 'https://app.mangomint.com/api/v1/company-settings/staff';
 const API_SALES_LIST = 'https://app.mangomint.com/api/v2/sales';
 const API_SALE_DETAIL = 'https://app.mangomint.com/api/v1.1/sales';
+const API_CLIENTS = 'https://app.mangomint.com/api/v1/clients';
 
 let runnerActive = false;
 let cancelRequested = false;
@@ -20,7 +21,7 @@ export function isRunnerActive(): boolean {
     return runnerActive;
 }
 
-function newJob(steps: { appointments: boolean; sales: boolean }, s: Settings): SyncJob {
+function newJob(steps: { appointments: boolean; sales: boolean }, s: { appointmentFrom: string; appointmentTo: string; saleFrom: string; saleTo: string; preferredWindowDays: number }): SyncJob {
     return {
         id: crypto.randomUUID(),
         status: 'running',
@@ -40,9 +41,11 @@ function newJob(steps: { appointments: boolean; sales: boolean }, s: Settings): 
         saleIds: [],
         detailIds: [],
         detailIndex: 0,
+        clientsPage: 1,
+        clientsTotal: 0,
         failedSaleIds: [],
         failedWindows: [],
-        stats: { windows: 0, appointmentObjects: 0, salesFetched: 0 },
+        stats: { windows: 0, appointmentObjects: 0, salesFetched: 0, clientsFetched: 0 },
         startedAtEpoch: Date.now(),
     };
 }
@@ -58,6 +61,7 @@ export async function startSync(steps: { appointments: boolean; sales: boolean }
     const parts: string[] = [];
     if (steps.appointments) parts.push(`appointments ${job.appointmentFrom} to ${job.appointmentTo}`);
     if (steps.sales) parts.push(`sales ${job.saleFrom} to ${job.saleTo}`);
+    parts.push('clients');
     await log('info', `Started: collecting ${parts.join(' and ')}.`);
     await kick();
 }
@@ -168,6 +172,8 @@ async function onPhaseChanged(j: SyncJob): Promise<void> {
         await log('info', 'Appointments collected. Finding your sales…');
     } else if (j.phase === 'sales-details') {
         await log('info', `Found ${j.detailIds.length} sales in this time range. Loading details…`);
+    } else if (j.phase === 'clients') {
+        await log('info', 'Saving your client list…');
     }
 }
 
@@ -176,6 +182,7 @@ async function onJobFinished(j: SyncJob): Promise<void> {
     const parts: string[] = [];
     if (j.steps.appointments) parts.push('appointments');
     if (j.steps.sales) parts.push(`sales (this range: ${j.stats.salesFetched})`);
+    parts.push(`${j.stats.clientsFetched} clients`);
     await log('info', `Finished: ${parts.join(' and ')} collected.`);
     if (j.failedSaleIds.length > 0) {
         await log('warn', `${j.failedSaleIds.length} sale(s) could not be loaded: ${j.failedSaleIds.join(', ')}.`);
@@ -205,6 +212,7 @@ async function doUnit(job: SyncJob): Promise<void> {
         case 'appointments': return unitAppointments(job, session);
         case 'sales-index': return unitSalesIndex(job, session);
         case 'sales-details': return unitSaleDetails(job, session);
+        case 'clients': return unitClients(job, session);
         case 'done':
             job.status = 'done';
             return;
@@ -215,8 +223,7 @@ function advanceAfterAppointments(job: SyncJob): void {
     if (job.steps.sales) {
         job.phase = 'sales-index';
     } else {
-        job.phase = 'done';
-        job.status = 'done';
+        job.phase = 'clients';
     }
 }
 
@@ -495,8 +502,8 @@ async function unitSaleDetails(job: SyncJob, session: SessionInfo): Promise<void
             job.detailIndex = 0;
             return;
         }
-        job.phase = 'done';
-        job.status = 'done';
+        job.phase = 'clients';
+        job.clientsPage = 1;
         job.currentStaffName = undefined;
         job.currentWindowLabel = undefined;
         return;
@@ -516,4 +523,72 @@ async function unitSaleDetails(job: SyncJob, session: SessionInfo): Promise<void
         job.failedSaleIds.push(saleId);
     }
     job.detailIndex++;
+}
+
+// ---- clients directory -----------------------------------------------------------
+
+async function unitClients(job: SyncJob, session: SessionInfo): Promise<void> {
+    job.currentWindowLabel = job.clientsTotal > 0
+        ? `${job.stats.clientsFetched} of ${job.clientsTotal}`
+        : 'loading…';
+
+    const payload = {
+        initialLoad: job.clientsPage === 1,
+        page: job.clientsPage,
+        search: null,
+        viewSettings: {
+            lastAppointmentDaysAgo: null,
+            includeClientsWithNoAppts: true,
+            futureAppointmentScheduled: null,
+            serviceProviderId: null,
+            apptStaffId: null,
+            createdAtStart: null,
+            createdAtEndExclusive: null,
+            firstApptStart: null,
+            firstApptEndExclusive: null,
+            showDeletedClients: true,
+            apptStart: null,
+            apptEndExclusive: null,
+            serviceId: null,
+            serviceCategoryId: null,
+            referredBy: null,
+            gender: null,
+            tag: null,
+            locationId: null,
+        },
+    };
+
+    const resp = await apiJson(API_CLIENTS, 'POST', payload, session);
+
+    const valid =
+        resp && Array.isArray(resp.idList) &&
+        resp.byId && typeof resp.byId === 'object' &&
+        typeof resp.noMoreData === 'boolean';
+    if (!valid) throw new Error('MangoMint returned an unexpected client list.');
+
+    if (job.clientsPage === 1) {
+        job.clientsTotal = Number(resp.listMetadata?.clientCount) || 0;
+        // The first page carries the full service catalog (including deleted
+        // services): keep it so exports can resolve service names.
+        const services = resp.listMetadata?.services;
+        if (services?.servicesById) {
+            await setMeta('serviceCatalog', {
+                servicesById: services.servicesById,
+                serviceCategoriesById: services.serviceCategoriesById ?? {},
+                fetchedAt: Date.now(),
+            });
+        }
+    }
+
+    const recs = Object.values(resp.byId as Record<string, any>).map((c) => ({ ...c, _id: String(c.id) }));
+    await putClients(recs);
+    job.stats.clientsFetched += recs.length;
+
+    if (resp.noMoreData === true) {
+        job.phase = 'done';
+        job.status = 'done';
+        job.currentWindowLabel = undefined;
+        return;
+    }
+    job.clientsPage++;
 }

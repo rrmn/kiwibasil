@@ -1,3 +1,5 @@
+import type { ServiceCatalog } from '../types.js';
+
 export type Cell = string | number | boolean | null;
 
 export interface Sheet {
@@ -95,6 +97,11 @@ export function staffNameFromDirectory(id: any, staffById: Record<string, any>):
     return name === '' ? `Staff #${key}` : name;
 }
 
+function serviceName(id: any, catalog?: ServiceCatalog | null): string | null {
+    if (id === null || id === undefined) return null;
+    return catalog?.servicesById?.[String(id)]?.name ?? null;
+}
+
 const num = (v: any): number => {
     if (v === null || v === undefined || v === '') return 0;
     if (typeof v === 'number') return v;
@@ -161,13 +168,13 @@ export function staffSheet(staffResponse: any): Sheet {
 // Appointments
 // ---------------------------------------------------------------------------
 
-export function appointmentsSheet(appts: any[], staffById: Record<string, any>): Sheet {
+export function appointmentsSheet(appts: any[], staffById: Record<string, any>, catalog?: ServiceCatalog | null): Sheet {
     const sheet: Sheet = {
         name: 'Appointments',
         headers: [
             'appointment_id', 'start_at_local', 'end_at_local', 'duration_mins', 'workflow_status',
             'sale_id', 'location_id', 'appointment_group_id', 'total_price', 'part_count',
-            'service_ids', 'staff_ids', 'staff_names', 'additional_staff_ids', 'additional_staff_names',
+            'service_ids', 'service_names', 'staff_ids', 'staff_names', 'additional_staff_ids', 'additional_staff_names',
             'resource_ids', 'client_id', 'client_name', 'client_first_name', 'client_last_name',
             'client_email', 'client_phone', 'client_normalized_phone', 'client_source', 'client_notes',
             'is_first_appointment', 'created_at', 'created_by_id', 'created_by_name',
@@ -205,6 +212,7 @@ export function appointmentsSheet(appts: any[], staffById: Record<string, any>):
             a.totalPrice ?? null,
             parts.length,
             joinValues(parts.map((p) => p.serviceId)),
+            joinValues(parts.map((p) => serviceName(p.serviceId, catalog))),
             joinValues(staffIds),
             joinValues(staffIds.map((id) => staffNameFromDirectory(id, staffById))),
             joinValues(additionalStaffIds),
@@ -258,14 +266,14 @@ export function appointmentsSheet(appts: any[], staffById: Record<string, any>):
     return sheet;
 }
 
-export function appointmentPartsSheet(appts: any[], staffById: Record<string, any>): Sheet {
+export function appointmentPartsSheet(appts: any[], staffById: Record<string, any>, catalog?: ServiceCatalog | null): Sheet {
     const sheet: Sheet = {
         name: 'Appointment Services',
         headers: [
             'appointment_id', 'appointment_start_at_local', 'workflow_status', 'sale_id', 'location_id',
             'client_id', 'client_name', 'part_index', 'part_start_at_local', 'part_end_at_local',
             'duration_mins', 'processing_time_duration', 'finishing_time_duration',
-            'pre_buffer_duration', 'post_buffer_duration', 'service_id', 'staff_id', 'staff_name',
+            'pre_buffer_duration', 'post_buffer_duration', 'service_id', 'service_name', 'staff_id', 'staff_name',
             'additional_staff_id', 'additional_staff_name', 'staff_requested_type',
             'additional_staff_requested_type', 'price', 'user_adjusted_time', 'resource_ids',
             'service_option_ids', 'service_addon_count', 'service_customization_count',
@@ -293,6 +301,7 @@ export function appointmentPartsSheet(appts: any[], staffById: Record<string, an
                 part.preBufferDuration ?? null,
                 part.postBufferDuration ?? null,
                 part.serviceId ?? null,
+                serviceName(part.serviceId, catalog),
                 part.staffId ?? null,
                 staffNameFromDirectory(part.staffId, staffById),
                 part.additionalStaffId ?? null,
@@ -644,19 +653,16 @@ export function refundsSheet(salesDetails: any[]): Sheet {
 }
 
 // ---------------------------------------------------------------------------
-// Clients (aggregated from sales + appointments)
+// Clients: real directory (from /api/v1/clients) + computed metrics
 // ---------------------------------------------------------------------------
 
-export function clientsSheet(salesDetails: any[], appts: any[]): Sheet {
+export function clientsSheet(
+    directory: any[],
+    salesDetails: any[],
+    appts: any[],
+    staffById: Record<string, any>,
+): Sheet {
     interface Agg {
-        id: string | null;
-        key: string;
-        firstName: string | null;
-        lastName: string | null;
-        email: string | null;
-        phone: string | null;
-        normalizedPhone: string | null;
-        source: string | null;
         firstVisit: string | null;
         lastVisit: string | null;
         visits: number;
@@ -669,42 +675,21 @@ export function clientsSheet(salesDetails: any[], appts: any[]): Sheet {
         lastStaff: Set<string>;
     }
 
-    const map = new Map<string, Agg>();
-    const ensure = (key: string): Agg => {
-        let a = map.get(key);
+    const aggById = new Map<string, Agg>();
+    const ensure = (id: string): Agg => {
+        let a = aggById.get(id);
         if (!a) {
-            a = {
-                id: null, key, firstName: null, lastName: null, email: null, phone: null,
-                normalizedPhone: null, source: null, firstVisit: null, lastVisit: null,
-                visits: 0, cancelled: 0, noShows: 0, sales: 0, spent: 0, tips: 0, refunded: 0,
-                lastStaff: new Set(),
-            };
-            map.set(key, a);
+            a = { firstVisit: null, lastVisit: null, visits: 0, cancelled: 0, noShows: 0, sales: 0, spent: 0, tips: 0, refunded: 0, lastStaff: new Set() };
+            aggById.set(id, a);
         }
         return a;
-    };
-    const clientKey = (c: any, fallbackName?: string): string | null => {
-        if (c?.id != null) return `id:${c.id}`;
-        const name = fullName(c ?? {});
-        const n = name !== '' ? name : (fallbackName ?? '');
-        if (n === '') return null;
-        return `name:${n.toLowerCase()}`;
     };
 
     for (const rec of salesDetails) {
         const d = rec.saleData ?? {};
         const s = d.sale ?? {};
-        const key = clientKey(s.client);
-        if (!key) continue;
-        const a = ensure(key);
-        a.id = a.id ?? (s.client?.id != null ? String(s.client.id) : null);
-        a.firstName = a.firstName ?? s.client?.firstName ?? null;
-        a.lastName = a.lastName ?? s.client?.lastName ?? null;
-        a.email = a.email ?? s.client?.email ?? null;
-        a.phone = a.phone ?? s.client?.phone ?? null;
-        a.normalizedPhone = a.normalizedPhone ?? s.client?.normalizedPhone ?? null;
-        a.source = a.source ?? s.client?.source ?? null;
-
+        if (s.client?.id == null) continue;
+        const a = ensure(String(s.client.id));
         const day = dateOnly(s.saleDate);
         if (day) {
             if (a.firstVisit === null || day < a.firstVisit) a.firstVisit = day;
@@ -723,17 +708,8 @@ export function clientsSheet(salesDetails: any[], appts: any[]): Sheet {
     }
 
     for (const appt of appts) {
-        const key = clientKey(appt.client);
-        if (!key) continue;
-        const a = ensure(key);
-        a.id = a.id ?? (appt.client?.id != null ? String(appt.client.id) : null);
-        a.firstName = a.firstName ?? appt.client?.firstName ?? null;
-        a.lastName = a.lastName ?? appt.client?.lastName ?? null;
-        a.email = a.email ?? appt.client?.email ?? null;
-        a.phone = a.phone ?? appt.client?.phone ?? null;
-        a.normalizedPhone = a.normalizedPhone ?? appt.client?.normalizedPhone ?? null;
-        a.source = a.source ?? appt.client?.source ?? null;
-
+        if (appt.client?.id == null) continue;
+        const a = ensure(String(appt.client.id));
         const day = dateOnly(appt.startAtLocal);
         if (day) {
             if (a.firstVisit === null || day < a.firstVisit) a.firstVisit = day;
@@ -749,39 +725,55 @@ export function clientsSheet(salesDetails: any[], appts: any[]): Sheet {
         }
     }
 
-    const rows = [...map.values()]
-        .map((a): Cell[] => [
-            a.id,
-            a.firstName,
-            a.lastName,
-            [a.firstName ?? '', a.lastName ?? ''].filter((x) => x !== '').join(' ') || null,
-            a.email,
-            a.phone,
-            a.normalizedPhone,
-            a.source,
-            a.firstVisit,
-            a.lastVisit,
-            a.visits,
-            a.cancelled,
-            a.noShows,
-            a.sales,
-            moneyNum(a.spent),
-            moneyNum(a.tips),
-            moneyNum(a.refunded),
-            joinValues([...a.lastStaff]),
-        ])
-        .sort((x, y) => {
-            const lx = String(x[9] ?? '');
-            const ly = String(y[9] ?? '');
-            return lx === ly ? 0 : lx < ly ? 1 : -1; // last_visit desc
-        });
+    const rows: Cell[][] = [];
+    for (const c of directory) {
+        if (c?.isDemoData === true) continue;
+        const a = aggById.get(String(c.id));
+        rows.push([
+            c.id ?? null,
+            c.firstName ?? null,
+            c.lastName ?? null,
+            personName(c) ?? null,
+            c.email ?? null,
+            c.phone ?? null,
+            c.altPhone ?? null,
+            c.gender ?? null,
+            c.source ?? null,
+            c.notes ?? null,
+            c.socialInstagram ?? null,
+            c.socialFacebook ?? null,
+            c.defaultServiceProviderId ?? null,
+            staffNameFromDirectory(c.defaultServiceProviderId, staffById),
+            c.attachmentCount ?? null,
+            a?.firstVisit ?? null,
+            a?.lastVisit ?? null,
+            a?.visits ?? 0,
+            a?.cancelled ?? 0,
+            a?.noShows ?? 0,
+            a?.sales ?? 0,
+            moneyNum(a?.spent ?? 0),
+            moneyNum(a?.tips ?? 0),
+            moneyNum(a?.refunded ?? 0),
+            joinValues([...(a?.lastStaff ?? [])]),
+        ]);
+    }
+
+    rows.sort((x, y) => {
+        const lx = String(x[16] ?? '');
+        const ly = String(y[16] ?? '');
+        if (lx === ly) return Number(x[0]) - Number(y[0]);
+        if (lx === '') return 1;
+        if (ly === '') return -1;
+        return lx < ly ? 1 : -1; // last_visit desc, empty last
+    });
 
     return {
         name: 'Clients',
         headers: [
-            'client_id', 'first_name', 'last_name', 'client_name', 'email', 'phone', 'normalized_phone',
-            'source', 'first_visit', 'last_visit', 'appointments', 'cancelled', 'no_shows', 'sales',
-            'total_spent', 'total_tips', 'total_refunded', 'staff_names',
+            'client_id', 'first_name', 'last_name', 'client_name', 'email', 'phone', 'alt_phone',
+            'gender', 'source', 'notes', 'instagram', 'facebook', 'default_staff_id', 'default_staff',
+            'attachment_count', 'first_visit', 'last_visit', 'appointments', 'cancelled', 'no_shows',
+            'sales', 'total_spent', 'total_tips', 'total_refunded', 'staff_names',
         ],
         rows,
     };

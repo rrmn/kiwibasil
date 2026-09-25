@@ -1,4 +1,7 @@
-import { getAllAppointments, getAllSales, getAllWindows, getStaff, getColumnPrefs } from './db.js';
+import {
+    getAllAppointments, getAllSales, getAllWindows, getStaff, getColumnPrefs,
+    getAllClients, getServiceCatalog,
+} from './db.js';
 import { getSession } from './auth.js';
 import {
     appointmentsSheet, appointmentPartsSheet, salesSheet, saleLinesSheet, transactionsSheet,
@@ -7,6 +10,7 @@ import {
 } from './sheets.js';
 import { buildXlsx } from './xlsx.js';
 import { buildZip, type ZipEntry } from './zip.js';
+import type { ServiceCatalog } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // Excel tab catalog (friendly layer)
@@ -33,7 +37,7 @@ export const EXCEL_SHEETS: SheetMeta[] = [
     },
     {
         id: 'clients', sheetName: 'Clients', csvFile: 'mangomint-clients.csv',
-        description: 'Every client: contact info, first and last visit, spend, tips, refunds.',
+        description: 'Every client: contact info, notes, first and last visit, spend, tips, refunds.',
         defaultSelected: true,
     },
     {
@@ -88,6 +92,7 @@ const FRIENDLY_HEADERS: Record<string, string[]> = {
 
 export const RAW_FILES = [
     'mangomint-staff.json',
+    'mangomint-clients.jsonl',
     'mangomint-appointments.details.jsonl',
     'mangomint-sale-details.jsonl',
 ] as const;
@@ -105,29 +110,33 @@ interface ExportContext {
     staffById: Record<string, any>;
     appts: any[];
     sales: any[];
+    clients: any[];
+    catalog: ServiceCatalog | null;
     windows: any[];
 }
 
 async function loadContext(): Promise<ExportContext> {
-    const [staff, appts, sales, windows] = await Promise.all([
+    const [staff, appts, sales, clients, catalog, windows] = await Promise.all([
         getStaff(),
         getAllAppointments(),
         getAllSales(),
+        getAllClients(),
+        getServiceCatalog(),
         getAllWindows(),
     ]);
-    return { staff, staffById: staff?.staffById ?? {}, appts, sales, windows };
+    return { staff, staffById: staff?.staffById ?? {}, appts, sales, clients, catalog: catalog ?? null, windows };
 }
 
 function buildSheet(id: string, ctx: ExportContext): Sheet {
     switch (id) {
         case 'sales-report': return processedSheet(ctx.sales, ctx.appts);
-        case 'appointments': return appointmentsSheet(ctx.appts, ctx.staffById);
-        case 'clients': return clientsSheet(ctx.sales, ctx.appts);
+        case 'appointments': return appointmentsSheet(ctx.appts, ctx.staffById, ctx.catalog);
+        case 'clients': return clientsSheet(ctx.clients, ctx.sales, ctx.appts, ctx.staffById);
         case 'staff': return staffSheet(ctx.staff);
         case 'tips': return gratuitiesSheet(ctx.sales);
         case 'refunds': return refundsSheet(ctx.sales);
         case 'sale-items': return saleLinesSheet(ctx.sales);
-        case 'appointment-services': return appointmentPartsSheet(ctx.appts, ctx.staffById);
+        case 'appointment-services': return appointmentPartsSheet(ctx.appts, ctx.staffById, ctx.catalog);
         case 'payments': return paymentsSheet(ctx.sales);
         case 'transactions': return transactionsSheet(ctx.sales);
         default: throw new Error(`Unknown sheet: ${id}`);
@@ -157,6 +166,8 @@ export async function buildFile(name: ExportFileName, ctx?: ExportContext): Prom
     switch (name) {
         case 'mangomint-staff.json':
             return c.staff ? JSON.stringify(c.staff, null, 2) + '\n' : '{}\n';
+        case 'mangomint-clients.jsonl':
+            return jsonl(c.clients, true);
         case 'mangomint-appointments.details.jsonl':
             return jsonl(c.appts, true);
         case 'mangomint-sale-details.jsonl':
@@ -223,6 +234,7 @@ export async function downloadExcel(selectedIds: string[], onProgress?: (msg: st
             ['MangoMint account', session ? String(session.cid) : 'unknown'],
             ['Sales in this file', ctx.sales.length],
             ['Appointments in this file', ctx.appts.length],
+            ['Clients in this file', ctx.clients.length],
             ['', ''],
             ['Tab', 'What is inside'],
             ...metas.map((m) => [m.sheetName, m.description] as [string, string]),
@@ -266,6 +278,7 @@ export async function downloadZip(onProgress?: (msg: string) => void): Promise<v
                 ['Generated', new Date().toLocaleString()],
                 ['Sales in this file', ctx.sales.length],
                 ['Appointments in this file', ctx.appts.length],
+                ['Clients in this file', ctx.clients.length],
                 ['', ''],
                 ['Tab', 'What is inside'],
                 ...EXCEL_SHEETS.map((m) => [m.sheetName, m.description] as [string, string]),

@@ -45,24 +45,31 @@ function fmtDuration(ms: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// Overall progress (appointments ≈ 60%, sales-index 10%, sale details 30%)
+// Overall progress (appointments ≈ 55%, sales-index ≈ 5%, sale details ≈ 37%, clients ≈ 3%)
 // ---------------------------------------------------------------------------
 
 function overallPercent(job: SyncJob): number {
     const both = job.steps.appointments && job.steps.sales;
+    const aOnly = job.steps.appointments && !job.steps.sales;
     const staffN = Math.max(1, job.staffIds.length);
     const detN = Math.max(1, job.detailIds.length);
+    const cliN = Math.max(1, job.clientsTotal);
+    const cliP = Math.min(1, job.stats.clientsFetched / cliN);
     if (job.status === 'done' || job.phase === 'done') return 100;
     switch (job.phase) {
         case 'staff': return 2;
         case 'appointments': {
             const p = (job.staffIndex / staffN) * 100;
-            return both ? Math.round(2 + p * 0.58) : Math.round(2 + p * 0.98);
+            return both ? Math.round(2 + p * 0.53) : Math.round(2 + p * 0.94);
         }
-        case 'sales-index': return both ? 62 : 10;
+        case 'sales-index': return both ? 57 : 10;
         case 'sales-details': {
             const p = (job.detailIndex / detN) * 100;
-            return both ? Math.round(70 + p * 0.3) : Math.round(15 + p * 0.85);
+            return both ? Math.round(60 + p * 0.37) : aOnly ? 97 : Math.round(12 + p * 0.84);
+        }
+        case 'clients': {
+            const p = Math.round(cliP * 100);
+            return both ? Math.min(99, 97 + Math.round(p * 0.02)) : Math.min(99, 96 + Math.round(p * 0.03));
         }
         default: return 0;
     }
@@ -141,6 +148,9 @@ function renderSync(state: StateSnapshot): void {
                 const remaining = (elapsed / job.detailIndex) * (job.detailIds.length - job.detailIndex);
                 eta = `About ${fmtDuration(remaining)} left`;
             }
+        } else if (job.phase === 'clients') {
+            title = 'Saving your client list…';
+            detail = job.clientsTotal > 0 ? `${job.stats.clientsFetched} of ${job.clientsTotal}` : '';
         }
         $('sync-title').textContent = title;
         $('sync-detail').textContent = detail;
@@ -163,7 +173,7 @@ function renderSync(state: StateSnapshot): void {
         showOnly('sync-done');
         setCircle('step2-circle', 'done');
         $('sync-done-msg').textContent =
-            `${state.counts.appointments.toLocaleString()} appointments and ${state.counts.sales.toLocaleString()} sales are saved on this computer.`;
+            `${state.counts.appointments.toLocaleString()} appointments, ${state.counts.sales.toLocaleString()} sales and ${state.counts.clients.toLocaleString()} clients are saved on this computer.`;
     }
 
     // failures box (visible in any state)
@@ -210,7 +220,7 @@ async function initialSelection(): Promise<string[]> {
 let selection: string[] = [];
 
 function renderSheetList(state: StateSnapshot): void {
-    const sig = JSON.stringify([state.counts.appointments, state.counts.sales, selection, columnPrefs]);
+    const sig = JSON.stringify([state.counts.appointments, state.counts.sales, state.counts.clients, selection, columnPrefs]);
     if (sig === lastSheetSig) return;
     lastSheetSig = sig;
 
@@ -220,7 +230,8 @@ function renderSheetList(state: StateSnapshot): void {
         const rowsSuffix =
             s.id === 'sales-report' ? `, ${state.counts.sales.toLocaleString()} rows`
                 : s.id === 'appointments' ? `, ${state.counts.appointments.toLocaleString()} rows`
-                    : '';
+                    : s.id === 'clients' ? `, ${state.counts.clients.toLocaleString()} rows`
+                        : '';
         const label = document.createElement('label');
         label.className =
             'flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 transition-all hover:border-brand-400 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/60';
@@ -496,7 +507,7 @@ function render(state: StateSnapshot): void {
     renderSheetList(state);
     fillSettings(state);
 
-    const hasData = state.counts.appointments + state.counts.sales > 0;
+    const hasData = state.counts.appointments + state.counts.sales + state.counts.clients > 0;
     setCircle('step3-circle', hasData ? 'on' : 'off');
     ($('btn-download-excel') as HTMLButtonElement).disabled = !hasData;
 
