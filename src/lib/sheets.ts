@@ -34,6 +34,22 @@ export function friendlyHeader(h: string): string {
     return words.join(' ').replace(/ at Local\b/g, ' (local)').replace(/ At Local\b/g, ' (local)');
 }
 
+/** Apply a saved column selection (order + subset). Unknown names are ignored. */
+export function pickColumns(sheet: Sheet, selected?: string[]): Sheet {
+    if (!selected || selected.length === 0) return sheet;
+    const idx: number[] = [];
+    for (const name of selected) {
+        const i = sheet.headers.indexOf(name);
+        if (i >= 0) idx.push(i);
+    }
+    if (idx.length === 0) return sheet;
+    return {
+        name: sheet.name,
+        headers: idx.map((i) => sheet.headers[i]),
+        rows: sheet.rows.map((r) => idx.map((i) => r[i] ?? null)),
+    };
+}
+
 // ---------------------------------------------------------------------------
 // jq primitive ports
 // ---------------------------------------------------------------------------
@@ -99,6 +115,47 @@ const toNum = (v: any): number | null => {
     const n = Number(v);
     return Number.isNaN(n) ? null : n;
 };
+
+const dateOnly = (v: any): string | null =>
+    typeof v === 'string' && v.length >= 10 ? v.slice(0, 10) : null;
+
+const personName = (p: any): string | null => {
+    const name = [p?.firstName ?? '', p?.lastName ?? ''].filter((s: string) => s !== '').join(' ');
+    return name === '' ? null : name;
+};
+
+// ---------------------------------------------------------------------------
+// Staff
+// ---------------------------------------------------------------------------
+
+export function staffSheet(staffResponse: any): Sheet {
+    const sheet: Sheet = {
+        name: 'Staff',
+        headers: [
+            'staff_id', 'first_name', 'last_name', 'display_name', 'email', 'phone',
+            'role', 'location_ids', 'archived',
+        ],
+        rows: [],
+    };
+    const byId: Record<string, any> = staffResponse?.staffById ?? {};
+    const archivedIds = new Set<number>(
+        (Object.values(staffResponse?.listMetadata?.archivedStaffIdsByLocationId ?? {}).flat() as any[]).map(Number),
+    );
+    const rows = Object.values(byId).map((s: any): Cell[] => [
+        s?.id ?? null,
+        s?.firstName ?? null,
+        s?.lastName ?? null,
+        personName(s) ?? `Staff #${s?.id ?? '?'}`,
+        s?.email ?? s?.emailAddress ?? null,
+        s?.phone ?? s?.phoneNumber ?? s?.mobilePhone ?? null,
+        s?.role ?? s?.roleName ?? s?.position ?? null,
+        joinValues(s?.locationIds ?? s?.locations ?? []),
+        s?.archived != null ? !!s.archived : archivedIds.has(Number(s?.id)),
+    ]);
+    rows.sort((a, b) => Number(a[0]) - Number(b[0]));
+    sheet.rows = rows;
+    return sheet;
+}
 
 // ---------------------------------------------------------------------------
 // Appointments
@@ -508,17 +565,19 @@ export function gratuitiesSheet(salesDetails: any[]): Sheet {
     return sheet;
 }
 
-/**
- * Real refunds table: one row per refunded line item (one row per refund when
- * no line items are present). No JSON blobs.
- */
+// ---------------------------------------------------------------------------
+// Refunds (joined across refund objects, refund transactions, payments, sale)
+// ---------------------------------------------------------------------------
+
 export function refundsSheet(salesDetails: any[]): Sheet {
     const sheet: Sheet = {
         name: 'Refunds',
         headers: [
-            'sale_id', 'sale_date', 'refund_id', 'refund_date', 'refunded_by', 'refund_method',
-            'refund_amount', 'reason', 'item_name', 'item_type', 'item_staff', 'item_quantity',
-            'item_unit_price', 'item_discounted_price',
+            'sale_id', 'sale_date', 'client_id', 'client_name', 'refund_id', 'refund_date',
+            'refunded_by', 'refund_method', 'refund_amount', 'reason', 'refund_transactions',
+            'refund_tx_methods', 'refund_tx_amount', 'card_brand', 'card_last4', 'cash_drawer',
+            'deleted', 'item_name', 'item_type', 'item_staff', 'item_quantity', 'item_unit_price',
+            'item_discounted_price',
         ],
         rows: [],
     };
@@ -526,18 +585,43 @@ export function refundsSheet(salesDetails: any[]): Sheet {
     for (const rec of salesDetails) {
         const d = rec.saleData ?? {};
         const s = d.sale ?? {};
+        const txs: any[] = Object.values(d.saleTransactions?.byId ?? {});
+        const payments: any[] = d.payments?.list ?? [];
+        const paymentById: Record<string, any> = Object.fromEntries(payments.map((p: any) => [String(p.id), p]));
+
         for (const refund of d.refunds ?? []) {
-            if ((refund?.deletedAt ?? refund?.deleteAt ?? null) != null) continue;
+            const deleted = (refund?.deletedAt ?? refund?.deleteAt ?? null) != null;
+            const refundTxs = txs.filter(
+                (t) => t.transactionType === 'Refund' && (refund?.id == null || String(t.refundId) === String(refund.id)),
+            );
+            const txIds = refundTxs.map((t) => t.transactionId).filter((v) => v != null);
+            const txMethods = refundTxs.map((t) => t.method ?? t.transactionMethod).filter((v) => v != null && v !== '');
+            const txTotal = refundTxs.reduce((sum, t) => sum + positive(num(t.amount)), 0);
+
+            const firstPayment = refundTxs
+                .map((t) => (t.salePaymentId != null ? paymentById[String(t.salePaymentId)] : null))
+                .find((p) => p != null);
+
             const base: Cell[] = [
                 s.id ?? null,
                 s.saleDate ?? null,
+                s.client?.id ?? null,
+                fullName(s.client ?? {}),
                 refund?.id ?? null,
                 refund?.createdAt ?? refund?.created_at ?? null,
                 refund?.createdByFullName ?? refund?.createdBy ?? null,
                 refund?.refundMethod ?? refund?.method ?? null,
                 toNum(refund?.total ?? refund?.amount),
                 refund?.reason ?? refund?.notes ?? null,
+                joinValues(txIds),
+                joinValues(txMethods),
+                refundTxs.length === 0 ? null : moneyNum(txTotal),
+                firstPayment?.cardBrand ?? null,
+                firstPayment?.last4 ?? null,
+                firstPayment?.cashDrawerName ?? null,
+                deleted,
             ];
+
             const lines: any[] = Array.isArray(refund?.lines) ? refund.lines : [];
             if (lines.length === 0) {
                 sheet.rows.push([...base, null, null, null, null, null, null]);
@@ -560,8 +644,151 @@ export function refundsSheet(salesDetails: any[]): Sheet {
 }
 
 // ---------------------------------------------------------------------------
-// Processed report (mangomint-process.sh) — "status" split into
-// appointment_status / sale_status; money is numeric (Excel-summable).
+// Clients (aggregated from sales + appointments)
+// ---------------------------------------------------------------------------
+
+export function clientsSheet(salesDetails: any[], appts: any[]): Sheet {
+    interface Agg {
+        id: string | null;
+        key: string;
+        firstName: string | null;
+        lastName: string | null;
+        email: string | null;
+        phone: string | null;
+        normalizedPhone: string | null;
+        source: string | null;
+        firstVisit: string | null;
+        lastVisit: string | null;
+        visits: number;
+        cancelled: number;
+        noShows: number;
+        sales: number;
+        spent: number;
+        tips: number;
+        refunded: number;
+        lastStaff: Set<string>;
+    }
+
+    const map = new Map<string, Agg>();
+    const ensure = (key: string): Agg => {
+        let a = map.get(key);
+        if (!a) {
+            a = {
+                id: null, key, firstName: null, lastName: null, email: null, phone: null,
+                normalizedPhone: null, source: null, firstVisit: null, lastVisit: null,
+                visits: 0, cancelled: 0, noShows: 0, sales: 0, spent: 0, tips: 0, refunded: 0,
+                lastStaff: new Set(),
+            };
+            map.set(key, a);
+        }
+        return a;
+    };
+    const clientKey = (c: any, fallbackName?: string): string | null => {
+        if (c?.id != null) return `id:${c.id}`;
+        const name = fullName(c ?? {});
+        const n = name !== '' ? name : (fallbackName ?? '');
+        if (n === '') return null;
+        return `name:${n.toLowerCase()}`;
+    };
+
+    for (const rec of salesDetails) {
+        const d = rec.saleData ?? {};
+        const s = d.sale ?? {};
+        const key = clientKey(s.client);
+        if (!key) continue;
+        const a = ensure(key);
+        a.id = a.id ?? (s.client?.id != null ? String(s.client.id) : null);
+        a.firstName = a.firstName ?? s.client?.firstName ?? null;
+        a.lastName = a.lastName ?? s.client?.lastName ?? null;
+        a.email = a.email ?? s.client?.email ?? null;
+        a.phone = a.phone ?? s.client?.phone ?? null;
+        a.normalizedPhone = a.normalizedPhone ?? s.client?.normalizedPhone ?? null;
+        a.source = a.source ?? s.client?.source ?? null;
+
+        const day = dateOnly(s.saleDate);
+        if (day) {
+            if (a.firstVisit === null || day < a.firstVisit) a.firstVisit = day;
+            if (a.lastVisit === null || day > a.lastVisit) a.lastVisit = day;
+        }
+        a.sales += 1;
+        a.spent += num(s.total);
+        a.tips += d.gratuities?.gratuityTotal != null
+            ? num(d.gratuities.gratuityTotal)
+            : (d.gratuities?.list ?? []).reduce((sum: number, t: any) => sum + num(t.amount), 0);
+        a.refunded += (d.refunds ?? [])
+            .filter((r: any) => (r.deletedAt ?? r.deleteAt ?? null) == null)
+            .reduce((sum: number, r: any) => sum + num(r.total), 0);
+        const assoc: Record<string, string> = d.associatedStaffNamesById ?? {};
+        for (const n of Object.values(assoc)) if (n) a.lastStaff.add(String(n));
+    }
+
+    for (const appt of appts) {
+        const key = clientKey(appt.client);
+        if (!key) continue;
+        const a = ensure(key);
+        a.id = a.id ?? (appt.client?.id != null ? String(appt.client.id) : null);
+        a.firstName = a.firstName ?? appt.client?.firstName ?? null;
+        a.lastName = a.lastName ?? appt.client?.lastName ?? null;
+        a.email = a.email ?? appt.client?.email ?? null;
+        a.phone = a.phone ?? appt.client?.phone ?? null;
+        a.normalizedPhone = a.normalizedPhone ?? appt.client?.normalizedPhone ?? null;
+        a.source = a.source ?? appt.client?.source ?? null;
+
+        const day = dateOnly(appt.startAtLocal);
+        if (day) {
+            if (a.firstVisit === null || day < a.firstVisit) a.firstVisit = day;
+            if (a.lastVisit === null || day > a.lastVisit) a.lastVisit = day;
+        }
+        const status = String(appt.workflowStatus ?? '').toLowerCase();
+        a.visits += 1;
+        if (status.includes('cancel')) a.cancelled += 1;
+        if (status.includes('noshow') || status.includes('no_show') || status.includes('no-show')) a.noShows += 1;
+        for (const p of appt.appointmentParts ?? []) {
+            const nm = p?.staffFullName ?? null;
+            if (nm) a.lastStaff.add(String(nm));
+        }
+    }
+
+    const rows = [...map.values()]
+        .map((a): Cell[] => [
+            a.id,
+            a.firstName,
+            a.lastName,
+            [a.firstName ?? '', a.lastName ?? ''].filter((x) => x !== '').join(' ') || null,
+            a.email,
+            a.phone,
+            a.normalizedPhone,
+            a.source,
+            a.firstVisit,
+            a.lastVisit,
+            a.visits,
+            a.cancelled,
+            a.noShows,
+            a.sales,
+            moneyNum(a.spent),
+            moneyNum(a.tips),
+            moneyNum(a.refunded),
+            joinValues([...a.lastStaff]),
+        ])
+        .sort((x, y) => {
+            const lx = String(x[9] ?? '');
+            const ly = String(y[9] ?? '');
+            return lx === ly ? 0 : lx < ly ? 1 : -1; // last_visit desc
+        });
+
+    return {
+        name: 'Clients',
+        headers: [
+            'client_id', 'first_name', 'last_name', 'client_name', 'email', 'phone', 'normalized_phone',
+            'source', 'first_visit', 'last_visit', 'appointments', 'cancelled', 'no_shows', 'sales',
+            'total_spent', 'total_tips', 'total_refunded', 'staff_names',
+        ],
+        rows,
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Processed report (mangomint-process.sh)
 // ---------------------------------------------------------------------------
 
 function serviceRevenue(line: any): number {

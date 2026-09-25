@@ -16,20 +16,22 @@ export type TransportMode = 'auto' | 'tab' | 'sw';
 
 export interface Settings {
     appointmentFrom: string;      // YYYY-MM-DD
+    appointmentTo: string;        // YYYY-MM-DD (inclusive)
     saleFrom: string;             // YYYY-MM-DD
+    saleTo: string;               // YYYY-MM-DD (inclusive)
     locationIds: number[];
-    forwardMonths: number;        // how far past today the appointment calendar is scanned
-    preferredWindowDays: number;  // starting appointment window size (internal, 366)
-    salesWindowDays: number;      // sales index window (internal, 30)
+    preferredWindowDays: number;  // internal, 366
+    salesWindowDays: number;      // internal, 30
     keepWindowsLog: boolean;      // debug: keep raw appointment window responses
     transport: TransportMode;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
     appointmentFrom: '2017-01-01',
+    appointmentTo: '2030-01-01',
     saleFrom: '2017-01-01',
+    saleTo: '2030-01-01',
     locationIds: [1],
-    forwardMonths: 1,
     preferredWindowDays: 366,
     salesWindowDays: 30,
     keepWindowsLog: false,
@@ -47,6 +49,12 @@ export interface SyncJob {
     startedAt: string;
     steps: { appointments: boolean; sales: boolean };
     phase: JobPhase;
+
+    // ranges for this run (copied from settings at start; never read back)
+    appointmentFrom: string;
+    appointmentTo: string;   // inclusive
+    saleFrom: string;
+    saleTo: string;          // inclusive
 
     // staff / appointments
     staffIds: number[];
@@ -89,4 +97,6 @@ export interface StateSnapshot {
     learned: LearnedHeaders | null;
     runnerActive: boolean;
     hasTab: boolean;
+    dateRange: { appointments: { from: string | null; to: string | null }; sales: { from: string | null; to: string | null } };
+    columnPrefs: Record<string, string[]>;
 }

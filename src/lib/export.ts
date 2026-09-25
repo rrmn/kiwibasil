@@ -1,9 +1,9 @@
-import { getAllAppointments, getAllSales, getAllWindows, getStaff } from './db.js';
+import { getAllAppointments, getAllSales, getAllWindows, getStaff, getColumnPrefs } from './db.js';
 import { getSession } from './auth.js';
 import {
     appointmentsSheet, appointmentPartsSheet, salesSheet, saleLinesSheet, transactionsSheet,
-    paymentsSheet, gratuitiesSheet, refundsSheet, processedSheet,
-    sheetToCsv, friendlyHeader, type Sheet,
+    paymentsSheet, gratuitiesSheet, refundsSheet, processedSheet, staffSheet, clientsSheet,
+    sheetToCsv, friendlyHeader, pickColumns, type Sheet,
 } from './sheets.js';
 import { buildXlsx } from './xlsx.js';
 import { buildZip, type ZipEntry } from './zip.js';
@@ -32,13 +32,23 @@ export const EXCEL_SHEETS: SheetMeta[] = [
         defaultSelected: true,
     },
     {
+        id: 'clients', sheetName: 'Clients', csvFile: 'mangomint-clients.csv',
+        description: 'Every client: contact info, first and last visit, spend, tips, refunds.',
+        defaultSelected: true,
+    },
+    {
+        id: 'staff', sheetName: 'Staff', csvFile: 'mangomint-staff.csv',
+        description: 'Everyone who ever worked for you, including archived profiles.',
+        defaultSelected: true,
+    },
+    {
         id: 'tips', sheetName: 'Tips', csvFile: 'mangomint-gratuities.csv',
         description: 'Tip per staff member per sale, ready for payroll.',
         defaultSelected: true,
     },
     {
         id: 'refunds', sheetName: 'Refunds', csvFile: 'mangomint-refunds.csv',
-        description: 'Every refund with date, amount, reason and refunded items.',
+        description: 'Every refund with client, date, amount, method and refunded items.',
         defaultSelected: false,
     },
     {
@@ -63,7 +73,7 @@ export const EXCEL_SHEETS: SheetMeta[] = [
     },
 ];
 
-/** Hand-written friendly headers for the main tab; others use friendlyHeader(). */
+/** Hand-written friendly headers; others use friendlyHeader(). */
 const FRIENDLY_HEADERS: Record<string, string[]> = {
     'sales-report': [
         'Sale ID', 'Sale date', 'Appointment date', 'Appointment status', 'Sales channel', 'Client',
@@ -112,6 +122,8 @@ function buildSheet(id: string, ctx: ExportContext): Sheet {
     switch (id) {
         case 'sales-report': return processedSheet(ctx.sales, ctx.appts);
         case 'appointments': return appointmentsSheet(ctx.appts, ctx.staffById);
+        case 'clients': return clientsSheet(ctx.sales, ctx.appts);
+        case 'staff': return staffSheet(ctx.staff);
         case 'tips': return gratuitiesSheet(ctx.sales);
         case 'refunds': return refundsSheet(ctx.sales);
         case 'sale-items': return saleLinesSheet(ctx.sales);
@@ -120,6 +132,12 @@ function buildSheet(id: string, ctx: ExportContext): Sheet {
         case 'transactions': return transactionsSheet(ctx.sales);
         default: throw new Error(`Unknown sheet: ${id}`);
     }
+}
+
+/** Default (full) column list for a tab, for the column editor. */
+export async function getSheetColumns(sheetId: string): Promise<string[]> {
+    const ctx = await loadContext();
+    return buildSheet(sheetId, ctx).headers;
 }
 
 const stripInternalId = (rec: any): any => {
@@ -172,9 +190,20 @@ export async function downloadSingleFile(name: ExportFileName): Promise<void> {
     downloadBlob(new Blob([content], { type: 'text/plain;charset=utf-8' }), name, true);
 }
 
+function displaySheet(meta: SheetMeta, ctx: ExportContext, prefs: Record<string, string[]>): Sheet {
+    const raw = pickColumns(buildSheet(meta.id, ctx), prefs[meta.id]);
+    const friendly = FRIENDLY_HEADERS[meta.id];
+    return {
+        name: meta.sheetName,
+        headers: friendly ?? raw.headers.map(friendlyHeader),
+        rows: raw.rows,
+    };
+}
+
 /** The product: one clean Excel workbook with the tabs the user selected. */
 export async function downloadExcel(selectedIds: string[], onProgress?: (msg: string) => void): Promise<void> {
     const ctx = await loadContext();
+    const prefs = await getColumnPrefs();
     const session = await getSession();
 
     const metas = EXCEL_SHEETS.filter((s) => selectedIds.includes(s.id));
@@ -183,13 +212,7 @@ export async function downloadExcel(selectedIds: string[], onProgress?: (msg: st
     const sheets: Sheet[] = [];
     for (const meta of metas) {
         onProgress?.(`Building "${meta.sheetName}"…`);
-        const sheet = buildSheet(meta.id, ctx);
-        const friendly = FRIENDLY_HEADERS[meta.id];
-        sheets.push({
-            name: meta.sheetName,
-            headers: friendly ?? sheet.headers.map(friendlyHeader),
-            rows: sheet.rows,
-        });
+        sheets.push(displaySheet(meta, ctx, prefs));
     }
 
     const readme: Sheet = {
@@ -222,6 +245,7 @@ export async function downloadExcel(selectedIds: string[], onProgress?: (msg: st
 /** Advanced: backup of the local database plus the full Excel workbook. */
 export async function downloadZip(onProgress?: (msg: string) => void): Promise<void> {
     const ctx = await loadContext();
+    const prefs = await getColumnPrefs();
     const enc = new TextEncoder();
     const entries: ZipEntry[] = [];
 
@@ -247,11 +271,7 @@ export async function downloadZip(onProgress?: (msg: string) => void): Promise<v
                 ...EXCEL_SHEETS.map((m) => [m.sheetName, m.description] as [string, string]),
             ],
         },
-        ...EXCEL_SHEETS.map((m) => {
-            const s = buildSheet(m.id, ctx);
-            const friendly = FRIENDLY_HEADERS[m.id];
-            return { name: m.sheetName, headers: friendly ?? s.headers.map(friendlyHeader), rows: s.rows };
-        }),
+        ...EXCEL_SHEETS.map((m) => displaySheet(m, ctx, prefs)),
     ];
     entries.push({ name: `KiwiBasil-MangoMint-${stamp()}.xlsx`, data: buildXlsx(sheets) });
 
@@ -263,4 +283,14 @@ export async function downloadZip(onProgress?: (msg: string) => void): Promise<v
         true,
     );
     onProgress?.('Download started.');
+}
+
+/** CSV export honors the same column layout as the Excel tab. */
+export async function downloadSheetCsv(sheetId: string): Promise<void> {
+    const ctx = await loadContext();
+    const prefs = await getColumnPrefs();
+    const meta = EXCEL_SHEETS.find((s) => s.id === sheetId);
+    if (!meta) throw new Error(`Unknown tab: ${sheetId}`);
+    const raw = pickColumns(buildSheet(sheetId, ctx), prefs[sheetId]);
+    downloadBlob(new Blob([sheetToCsv(raw)], { type: 'text/csv;charset=utf-8' }), meta.csvFile, true);
 }

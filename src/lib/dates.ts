@@ -19,6 +19,18 @@ export function addDaysISO(iso: string, days: number): string {
     return epochToDate(dateToEpoch(iso) + days * DAY);
 }
 
+export function daysAgoISO(days: number): string {
+    return addDaysISO(todayLocalISO(), -days);
+}
+
+export function minISO(a: string, b: string): string {
+    return a < b ? a : b;
+}
+
+export function maxISO(a: string, b: string): string {
+    return a > b ? a : b;
+}
+
 function isLeap(year: number): boolean {
     return year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0);
 }

@@ -144,9 +144,16 @@ export async function deleteMeta(key: string): Promise<void> {
     await req((await store('meta', 'readwrite')).delete(key));
 }
 
+/** Old settings objects may carry forwardMonths/preferredWindowDays; drop them. */
+function sanitizeSettings(saved: Partial<Settings> | undefined): Settings {
+    const clean: any = { ...(saved ?? {}) };
+    delete clean.forwardMonths;
+    return { ...DEFAULT_SETTINGS, ...clean };
+}
+
 export async function getSettings(): Promise<Settings> {
     const saved = await getMeta<Partial<Settings>>('settings');
-    return { ...DEFAULT_SETTINGS, ...(saved ?? {}) };
+    return sanitizeSettings(saved);
 }
 export async function saveSettings(s: Settings): Promise<void> {
     await setMeta('settings', s);
@@ -161,6 +168,13 @@ export async function getJob(): Promise<SyncJob | undefined> {
 }
 export async function saveJob(job: SyncJob): Promise<void> {
     await setMeta('job', job);
+}
+
+export async function getColumnPrefs(): Promise<Record<string, string[]>> {
+    return (await getMeta<Record<string, string[]>>('columnPrefs')) ?? {};
+}
+export async function saveColumnPrefs(prefs: Record<string, string[]>): Promise<void> {
+    await setMeta('columnPrefs', prefs);
 }
 
 // ---- staff ---------------------------------------------------------------
@@ -220,9 +234,7 @@ export async function putAppointmentsMerged(recs: any[]): Promise<void> {
     });
 }
 
-export async function getAllAppointments(): Promise<any[]> {
-    const all = await req((await store('appointments', 'readonly')).getAll());
-    // Stable descending sort by startAtLocal, missing values last (matches jq sort_by+reverse).
+function sortAppointmentsDesc(all: any[]): any[] {
     all.sort((a: any, b: any) => {
         const x = a.startAtLocal ?? '';
         const y = b.startAtLocal ?? '';
@@ -231,20 +243,57 @@ export async function getAllAppointments(): Promise<any[]> {
     return all;
 }
 
+export async function getAllAppointments(): Promise<any[]> {
+    const all = await req((await store('appointments', 'readonly')).getAll());
+    return sortAppointmentsDesc(all);
+}
+
+export async function getAppointmentDateRange(): Promise<{ from: string | null; to: string | null }> {
+    const all = await req((await store('appointments', 'readonly')).getAll());
+    let min: string | null = null;
+    let max: string | null = null;
+    for (const a of all) {
+        const d = typeof a.startAtLocal === 'string' && a.startAtLocal.length >= 10 ? a.startAtLocal.slice(0, 10) : null;
+        if (!d) continue;
+        if (min === null || d < min) min = d;
+        if (max === null || d > max) max = d;
+    }
+    return { from: min, to: max };
+}
+
 // ---- sales ---------------------------------------------------------------
 export async function putSale(rec: any): Promise<void> {
     if (rec?._id == null) throw new Error('Sale record is missing its internal ID (_id).');
     await req((await store('sales', 'readwrite')).put(rec));
 }
 
-export async function getAllSales(): Promise<any[]> {
-    const all = await req((await store('sales', 'readonly')).getAll());
+function sortSalesDesc(all: any[]): any[] {
     all.sort((a: any, b: any) => {
         const x = a.saleData?.sale?.saleDate ?? '';
         const y = b.saleData?.sale?.saleDate ?? '';
         return x === y ? 0 : x < y ? 1 : -1;
     });
     return all;
+}
+
+export async function getAllSales(): Promise<any[]> {
+    const all = await req((await store('sales', 'readonly')).getAll());
+    return sortSalesDesc(all);
+}
+
+export async function getSaleDateRange(): Promise<{ from: string | null; to: string | null }> {
+    const all = await req((await store('sales', 'readonly')).getAll());
+    let min: string | null = null;
+    let max: string | null = null;
+    for (const rec of all) {
+        const d = typeof rec?.saleData?.sale?.saleDate === 'string' && rec.saleData.sale.saleDate.length >= 10
+            ? rec.saleData.sale.saleDate.slice(0, 10)
+            : null;
+        if (!d) continue;
+        if (min === null || d < min) min = d;
+        if (max === null || d > max) max = d;
+    }
+    return { from: min, to: max };
 }
 
 // ---- windows audit log ----------------------------------------------------

@@ -24,6 +24,13 @@ function overallPercent(job: SyncJob): number {
     }
 }
 
+function fmtDate(iso: string | null): string {
+    if (!iso) return '—';
+    const d = new Date(iso + 'T00:00:00');
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 async function refresh(): Promise<void> {
     let state: StateSnapshot;
     try {
@@ -42,8 +49,15 @@ async function refresh(): Promise<void> {
     } else {
         dot.className = 'h-2.5 w-2.5 rounded-full bg-brand-500';
         dot.title = `Account ${state.session!.cid}`;
-        $('popup-status').textContent =
-            `Account ${state.session!.cid} · ${state.counts.appointments.toLocaleString()} appointments · ${state.counts.sales.toLocaleString()} sales`;
+        const appts = state.dateRange.appointments;
+        const sales = state.dateRange.sales;
+        const lines: string[] = [];
+        if (appts.to) lines.push(`${fmtDate(appts.from)} → ${fmtDate(appts.to)} · ${state.counts.appointments.toLocaleString()} appointments`);
+        if (sales.to) lines.push(`${fmtDate(sales.from)} → ${fmtDate(sales.to)} · ${state.counts.sales.toLocaleString()} sales`);
+        $('popup-status').textContent = lines.length > 0
+            ? lines.join('\n')
+            : `Account ${state.session!.cid}, nothing synced yet`;
+        $('popup-status').style.whiteSpace = 'pre-line';
     }
 
     const job = state.job;

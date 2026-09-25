@@ -1,8 +1,12 @@
 import { getSession, sessionExpiryDays } from '../lib/auth.js';
 import { registerHeaderCapture } from '../lib/headers.js';
-import { getSettings, saveSettings, getJob, getMeta, setMeta, count, getLearnedHeaders, clearAllData } from '../lib/db.js';
+import {
+    getSettings, saveSettings, getJob, getMeta, setMeta, count, getLearnedHeaders,
+    clearAllData, getAppointmentDateRange, getSaleDateRange, getColumnPrefs, saveColumnPrefs,
+} from '../lib/db.js';
 import { getLogs, clearLogs, log } from '../lib/log.js';
 import { apiJson, hasMangomintTab } from '../lib/api.js';
+import { todayLocalISO, addDaysISO, daysAgoISO, minISO, maxISO } from '../lib/dates.js';
 import * as jobs from './jobs.js';
 import type { Settings, StateSnapshot } from '../types.js';
 
@@ -26,23 +30,24 @@ chrome.runtime.onInstalled.addListener(resumeSafely);
 // If the SW was killed mid-job, resume immediately on next wake.
 resumeSafely();
 
-/** First-run defaults: last 90 days of history, 30 days ahead. */
+const MIN_DATE = '2017-01-01';
+
+/** First-run defaults: last 90 days of history, 30 days ahead / today. */
 async function applyDefaultSettings(): Promise<void> {
-    if (await getMeta('defaultsApplied')) return;
-    const now = new Date();
-    const p = (n: number) => String(n).padStart(2, '0');
-    const today = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
-    const from = new Date(now.getTime() - 89 * 86400000);
-    const fromISO = `${from.getFullYear()}-${p(from.getMonth() + 1)}-${p(from.getDate())}`;
     const current = await getSettings();
+    const legacy = current.appointmentTo === '2030-01-01' || current.saleTo === '2030-01-01';
+    if ((await getMeta('defaultsApplied')) && !legacy) return;
+    const today = todayLocalISO();
     await saveSettings({
         ...current,
-        appointmentFrom: fromISO,
-        saleFrom: fromISO,
-        forwardMonths: 1,
+        appointmentFrom: daysAgoISO(89),
+        appointmentTo: addDaysISO(today, 30),
+        saleFrom: daysAgoISO(89),
+        saleTo: today,
+        locationIds: current.locationIds?.length ? current.locationIds : [1],
         preferredWindowDays: 366,
         salesWindowDays: 30,
-        keepWindowsLog: false,
+        keepWindowsLog: current.keepWindowsLog ?? false,
         transport: 'auto',
     });
     await setMeta('defaultsApplied', { at: today });
@@ -53,16 +58,20 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 async function getState(): Promise<StateSnapshot> {
-    const [session, settings, job, apptCount, saleCount, windowCount, learned, hasTab] = await Promise.all([
-        getSession(),
-        getSettings(),
-        getJob(),
-        count('appointments'),
-        count('sales'),
-        count('windows'),
-        getLearnedHeaders(),
-        hasMangomintTab(),
-    ]);
+    const [session, settings, job, apptCount, saleCount, windowCount, learned, hasTab, apptRange, saleRange, columnPrefs] =
+        await Promise.all([
+            getSession(),
+            getSettings(),
+            getJob(),
+            count('appointments'),
+            count('sales'),
+            count('windows'),
+            getLearnedHeaders(),
+            hasMangomintTab(),
+            getAppointmentDateRange(),
+            getSaleDateRange(),
+            getColumnPrefs(),
+        ]);
     return {
         ok: true,
         session: session
@@ -74,39 +83,28 @@ async function getState(): Promise<StateSnapshot> {
         learned: learned ?? null,
         runnerActive: jobs.isRunnerActive(),
         hasTab,
+        dateRange: { appointments: apptRange, sales: saleRange },
+        columnPrefs,
     };
 }
 
-const MIN_DATE = '2017-01-01';
-
-function clampDate(d: string, field: string): string {
-    if (d < MIN_DATE) throw new Error(`${field} cannot be before 2017 (MangoMint launched in 2017).`);
-    return d;
+function validateRange(from: string, to: string, label: string): void {
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    if (!dateRe.test(from) || !dateRe.test(to)) throw new Error(`${label}: dates must be YYYY-MM-DD.`);
+    if (from < MIN_DATE) throw new Error(`${label}: cannot start before 2017 (MangoMint launched in 2017).`);
+    if (from > to) throw new Error(`${label}: "from" must not be after "to".`);
 }
 
 function validateSettings(s: Partial<Settings>): Settings {
-    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
-    if (s.appointmentFrom !== undefined) {
-        if (!dateRe.test(s.appointmentFrom)) throw new Error('appointmentFrom must be YYYY-MM-DD');
-        s.appointmentFrom = clampDate(s.appointmentFrom, 'History from');
+    if (s.appointmentFrom !== undefined || s.appointmentTo !== undefined) {
+        validateRange(s.appointmentFrom ?? '', s.appointmentTo ?? '', 'Appointments');
     }
-    if (s.saleFrom !== undefined) {
-        if (!dateRe.test(s.saleFrom)) throw new Error('saleFrom must be YYYY-MM-DD');
-        s.saleFrom = clampDate(s.saleFrom, 'History from');
-    }
-    if (s.forwardMonths !== undefined && (!Number.isInteger(s.forwardMonths) || s.forwardMonths < 0 || s.forwardMonths > 12)) {
-        throw new Error('forwardMonths must be an integer 0..12');
-    }
-    if (s.preferredWindowDays !== undefined && (!Number.isInteger(s.preferredWindowDays) || s.preferredWindowDays < 1 || s.preferredWindowDays > 366)) {
-        throw new Error('preferredWindowDays must be an integer 1..366');
-    }
-    if (s.salesWindowDays !== undefined && (!Number.isInteger(s.salesWindowDays) || s.salesWindowDays < 1 || s.salesWindowDays > 62)) {
-        throw new Error('salesWindowDays must be an integer 1..62');
+    if (s.saleFrom !== undefined || s.saleTo !== undefined) {
+        validateRange(s.saleFrom ?? '', s.saleTo ?? '', 'Sales');
     }
     if (s.locationIds !== undefined && (!Array.isArray(s.locationIds) || s.locationIds.length === 0 || !s.locationIds.every((n) => Number.isInteger(n) && n > 0))) {
-        throw new Error('locationIds must be a non-empty list of positive integers');
+        throw new Error('Locations must be a comma-separated list of numbers, e.g. 1 or 1, 2.');
     }
-    if (s.transport !== undefined && !['auto', 'tab', 'sw'].includes(s.transport)) throw new Error('invalid transport');
     return { ...s } as Settings;
 }
 
@@ -132,10 +130,30 @@ async function handleMessage(msg: any): Promise<any> {
             return { ok: true };
 
         case 'save-settings': {
+            const today = todayLocalISO();
+            const tomorrow = addDaysISO(today, 1);
             const current = await getSettings();
             const merged = { ...current, ...validateSettings(msg.settings ?? {}) };
+            merged.appointmentFrom = minISO(maxISO(merged.appointmentFrom, MIN_DATE), tomorrow);
+            merged.appointmentTo = minISO(maxISO(merged.appointmentTo, MIN_DATE), tomorrow);
+            merged.saleFrom = minISO(maxISO(merged.saleFrom, MIN_DATE), today);
+            merged.saleTo = minISO(maxISO(merged.saleTo, MIN_DATE), today);
+            if (merged.appointmentFrom > merged.appointmentTo) throw new Error('Appointments: "from" must not be after "to".');
+            if (merged.saleFrom > merged.saleTo) throw new Error('Sales: "from" must not be after "to".');
             await saveSettings(merged);
             return { ok: true, settings: merged };
+        }
+
+        case 'save-column-prefs': {
+            const prefs = msg.columnPrefs;
+            if (!prefs || typeof prefs !== 'object') throw new Error('columnPrefs must be an object.');
+            for (const [k, v] of Object.entries(prefs)) {
+                if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) {
+                    throw new Error(`columnPrefs["${k}"] must be a list of column names.`);
+                }
+            }
+            await saveColumnPrefs(prefs as Record<string, string[]>);
+            return { ok: true };
         }
 
         case 'start-sync':

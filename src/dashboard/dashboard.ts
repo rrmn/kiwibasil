@@ -1,8 +1,9 @@
 import type { LogEntry, StateSnapshot, SyncJob } from '../types.js';
 import {
     EXCEL_SHEETS, RAW_FILES, WINDOWS_FILE,
-    downloadSingleFile, downloadZip, downloadExcel, type ExportFileName,
+    downloadSingleFile, downloadZip, downloadExcel, getSheetColumns, type ExportFileName,
 } from '../lib/export.js';
+import { friendlyHeader } from '../lib/sheets.js';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const send = <T = any>(msg: any): Promise<T> => chrome.runtime.sendMessage(msg);
@@ -21,7 +22,7 @@ function setCircle(id: string, state: 'off' | 'on' | 'done'): void {
     el.textContent = state === 'done' ? '✓' : id === 'step1-circle' ? '1' : id === 'step2-circle' ? '2' : '3';
 }
 
-function fmtDate(iso: string | undefined): string {
+function fmtDate(iso: string | null | undefined): string {
     if (!iso) return '';
     const d = new Date(iso.length === 10 ? iso + 'T00:00:00' : iso);
     if (Number.isNaN(d.getTime())) return iso;
@@ -187,6 +188,7 @@ function renderSync(state: StateSnapshot): void {
 
 const SELECTION_KEY = 'mm-sheet-selection';
 let lastSheetSig = '';
+let columnPrefs: Record<string, string[]> = {};
 
 function currentSelection(): string[] {
     return [...document.querySelectorAll<HTMLInputElement>('input[data-sheet]')]
@@ -208,7 +210,7 @@ async function initialSelection(): Promise<string[]> {
 let selection: string[] = [];
 
 function renderSheetList(state: StateSnapshot): void {
-    const sig = JSON.stringify([state.counts.appointments, state.counts.sales, selection]);
+    const sig = JSON.stringify([state.counts.appointments, state.counts.sales, selection, columnPrefs]);
     if (sig === lastSheetSig) return;
     lastSheetSig = sig;
 
@@ -224,8 +226,9 @@ function renderSheetList(state: StateSnapshot): void {
             'flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 transition-all hover:border-brand-400 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/60';
         label.innerHTML =
             `<input type="checkbox" data-sheet="${s.id}" class="mt-0.5 h-5 w-5 accent-brand-500"${selection.includes(s.id) ? ' checked' : ''} />` +
-            `<span class="min-w-0"><span class="block text-sm font-semibold text-slate-900">${esc(s.sheetName)}<span class="font-normal text-slate-400">${rowsSuffix}</span></span>` +
-            `<span class="block text-xs text-slate-500">${esc(s.description)}</span></span>`;
+            `<span class="min-w-0 flex-1"><span class="block text-sm font-semibold text-slate-900">${esc(s.sheetName)}<span class="font-normal text-slate-400">${rowsSuffix}</span></span>` +
+            `<span class="block text-xs text-slate-500">${esc(s.description)}</span></span>` +
+            `<button type="button" class="btn-ghost flex-shrink-0" data-cols="${s.id}" title="Choose columns">Columns</button>`;
         list.appendChild(label);
     }
     list.querySelectorAll('input[data-sheet]').forEach((c) =>
@@ -235,7 +238,135 @@ function renderSheetList(state: StateSnapshot): void {
             void persistSelection();
         }),
     );
+    list.querySelectorAll<HTMLButtonElement>('button[data-cols]').forEach((b) =>
+        b.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            void openColumnEditor(b.dataset.cols!);
+        }),
+    );
 }
+
+// ---- column editor ------------------------------------------------------------
+
+let editorSheetId: string | null = null;
+let editorCols: string[] = [];
+let editorAll: string[] = [];
+
+function renderEditor(): void {
+    const list = $('col-list');
+    list.innerHTML = '';
+    editorCols.forEach((name, i) => {
+        const row = document.createElement('div');
+        row.className = 'flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2';
+        row.innerHTML =
+            `<span class="min-w-0 flex-1 truncate text-xs font-medium text-slate-800">${esc(friendlyHeader(name))}</span>` +
+            `<span class="font-mono text-[10px] text-slate-400">${esc(name)}</span>` +
+            `<button type="button" data-up="${i}" class="btn-ghost px-2" title="Move up">↑</button>` +
+            `<button type="button" data-down="${i}" class="btn-ghost px-2" title="Move down">↓</button>` +
+            `<button type="button" data-del="${i}" class="btn-ghost px-2 text-red-500" title="Remove">×</button>`;
+        list.appendChild(row);
+    });
+    if (editorCols.length === 0) {
+        list.innerHTML = '<p class="p-3 text-center text-xs text-slate-400">No columns selected.</p>';
+    }
+
+    const removed = editorAll.filter((c) => !editorCols.includes(c));
+    const addRow = $('col-add-row');
+    if (removed.length > 0) {
+        addRow.classList.remove('hidden');
+        addRow.classList.add('flex');
+        const sel = $('col-add-select') as HTMLSelectElement;
+        sel.innerHTML = removed
+            .map((c) => `<option value="${esc(c)}">${esc(friendlyHeader(c))}</option>`)
+            .join('');
+    } else {
+        addRow.classList.add('hidden');
+        addRow.classList.remove('flex');
+    }
+}
+
+async function openColumnEditor(sheetId: string): Promise<void> {
+    const meta = EXCEL_SHEETS.find((s) => s.id === sheetId);
+    if (!meta) return;
+    editorSheetId = sheetId;
+    $('col-modal-title').textContent = `Columns: ${meta.sheetName}`;
+    try {
+        editorAll = await getSheetColumns(sheetId);
+    } catch (e: any) {
+        $('export-status').textContent = `Failed: ${e?.message ?? e}`;
+        return;
+    }
+    const saved = columnPrefs[sheetId];
+    editorCols = saved && saved.length > 0 ? saved.filter((c) => editorAll.includes(c)) : [...editorAll];
+    if (editorCols.length === 0) editorCols = [...editorAll];
+    renderEditor();
+    const modal = $('col-modal');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+}
+
+function closeColumnEditor(): void {
+    const modal = $('col-modal');
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+    editorSheetId = null;
+}
+
+$('col-modal-close').addEventListener('click', closeColumnEditor);
+$('col-modal').addEventListener('click', (e) => {
+    if (e.target === $('col-modal')) closeColumnEditor();
+});
+$('col-list').addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    const btn = t.closest('button');
+    if (!btn) return;
+    const up = btn.getAttribute('data-up');
+    const down = btn.getAttribute('data-down');
+    const del = btn.getAttribute('data-del');
+    if (up !== null) {
+        const i = Number(up);
+        if (i > 0) [editorCols[i - 1], editorCols[i]] = [editorCols[i], editorCols[i - 1]];
+    } else if (down !== null) {
+        const i = Number(down);
+        if (i < editorCols.length - 1) [editorCols[i + 1], editorCols[i]] = [editorCols[i], editorCols[i + 1]];
+    } else if (del !== null) {
+        editorCols.splice(Number(del), 1);
+    }
+    renderEditor();
+});
+$('col-add-btn').addEventListener('click', () => {
+    const v = ($('col-add-select') as HTMLSelectElement).value;
+    if (v && !editorCols.includes(v)) editorCols.push(v);
+    renderEditor();
+});
+$('col-reset').addEventListener('click', () => {
+    editorCols = [...editorAll];
+    renderEditor();
+});
+$('col-save').addEventListener('click', () => {
+    void (async () => {
+        if (!editorSheetId) return;
+        if (editorCols.length === 0) {
+            alert('Select at least one column.');
+            return;
+        }
+        const isDefault = editorCols.length === editorAll.length && editorCols.every((c, i) => c === editorAll[i]);
+        const prefs = { ...columnPrefs };
+        if (isDefault) delete prefs[editorSheetId];
+        else prefs[editorSheetId] = [...editorCols];
+        const resp = await send({ type: 'save-column-prefs', columnPrefs: prefs });
+        if (!resp?.ok) {
+            alert(resp?.error ?? 'Could not save.');
+            return;
+        }
+        columnPrefs = prefs;
+        lastSheetSig = '';
+        closeColumnEditor();
+        $('export-status').textContent = 'Column layout saved.';
+        setTimeout(() => { $('export-status').textContent = ''; }, 2500);
+    })();
+});
 
 // ---- raw file buttons ---------------------------------------------------------
 
@@ -268,9 +399,10 @@ function fillSettings(state: StateSnapshot): void {
     settingsLoaded = true;
     const s = state.settings;
     ($('set-appt-from') as HTMLInputElement).value = s.appointmentFrom;
+    ($('set-appt-to') as HTMLInputElement).value = s.appointmentTo;
     ($('set-sale-from') as HTMLInputElement).value = s.saleFrom;
+    ($('set-sale-to') as HTMLInputElement).value = s.saleTo;
     ($('set-locations') as HTMLInputElement).value = s.locationIds.join(', ');
-    ($('set-forward-months') as HTMLInputElement).value = String(s.forwardMonths);
     ($('set-keep-windows') as HTMLInputElement).checked = s.keepWindowsLog;
 }
 
@@ -281,9 +413,10 @@ async function saveSettings(): Promise<void> {
         type: 'save-settings',
         settings: {
             appointmentFrom: ($('set-appt-from') as HTMLInputElement).value,
+            appointmentTo: ($('set-appt-to') as HTMLInputElement).value,
             saleFrom: ($('set-sale-from') as HTMLInputElement).value,
+            saleTo: ($('set-sale-to') as HTMLInputElement).value,
             locationIds,
-            forwardMonths: Number(($('set-forward-months') as HTMLInputElement).value),
             keepWindowsLog: ($('set-keep-windows') as HTMLInputElement).checked,
         },
     });
@@ -291,15 +424,28 @@ async function saveSettings(): Promise<void> {
     setTimeout(() => { $('settings-saved').textContent = ''; }, 3000);
 }
 
-function setFromDates(iso: string): void {
-    ($('set-appt-from') as HTMLInputElement).value = iso;
-    ($('set-sale-from') as HTMLInputElement).value = iso;
+function todayISO(): string {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
 function daysAgoISO(days: number): string {
     const d = new Date(Date.now() - days * 86400000);
     const p = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function addDaysISO(iso: string, days: number): string {
+    const d = new Date(Date.parse(iso + 'T00:00:00Z') + days * 86400000);
+    return d.toISOString().slice(0, 10);
+}
+
+function setRanges(fromISO: string, apptTo: string, saleTo: string): void {
+    ($('set-appt-from') as HTMLInputElement).value = fromISO;
+    ($('set-appt-to') as HTMLInputElement).value = apptTo;
+    ($('set-sale-from') as HTMLInputElement).value = fromISO;
+    ($('set-sale-to') as HTMLInputElement).value = saleTo;
 }
 
 // ---- logs -----------------------------------------------------------------------
@@ -346,6 +492,7 @@ chrome.runtime.onMessage.addListener((msg: any) => {
 function render(state: StateSnapshot): void {
     renderConnect(state);
     renderSync(state);
+    columnPrefs = state.columnPrefs ?? {};
     renderSheetList(state);
     fillSettings(state);
 
@@ -404,9 +551,9 @@ $('btn-clear-data').addEventListener('click', () => {
     }
 });
 
-$('preset-90').addEventListener('click', () => setFromDates(daysAgoISO(89)));
-$('preset-year').addEventListener('click', () => setFromDates(daysAgoISO(365)));
-$('preset-all').addEventListener('click', () => setFromDates('2017-01-01'));
+$('preset-90').addEventListener('click', () => setRanges(daysAgoISO(89), addDaysISO(todayISO(), 30), todayISO()));
+$('preset-year').addEventListener('click', () => setRanges(daysAgoISO(365), addDaysISO(todayISO(), 30), todayISO()));
+$('preset-all').addEventListener('click', () => setRanges('2017-01-01', addDaysISO(todayISO(), 30), todayISO()));
 
 let exporting = false;
 $('btn-download-excel').addEventListener('click', () => {

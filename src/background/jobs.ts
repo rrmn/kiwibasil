@@ -6,7 +6,7 @@ import {
     putAppointmentsMerged, putSale, addWindowLog,
 } from '../lib/db.js';
 import { log } from '../lib/log.js';
-import { dateToEpoch, epochToDate, todayLocalISO, addDaysISO, addMonthsClamped } from '../lib/dates.js';
+import { dateToEpoch, epochToDate, addDaysISO } from '../lib/dates.js';
 
 const API_APPOINTMENTS = 'https://app.mangomint.com/api/v1/appointments';
 const API_STAFF = 'https://app.mangomint.com/api/v1/company-settings/staff';
@@ -27,11 +27,15 @@ function newJob(steps: { appointments: boolean; sales: boolean }, s: Settings): 
         startedAt: new Date().toISOString(),
         steps,
         phase: steps.appointments ? 'staff' : 'sales-index',
+        appointmentFrom: s.appointmentFrom,
+        appointmentTo: s.appointmentTo,
+        saleFrom: s.saleFrom,
+        saleTo: s.saleTo,
         staffIds: [],
         staffIndex: 0,
-        cursorEpoch: dateToEpoch(addDaysISO(addMonthsClamped(todayLocalISO(), s.forwardMonths), 1)),
+        cursorEpoch: dateToEpoch(addDaysISO(s.appointmentTo, 1)),
         preferredDays: s.preferredWindowDays,
-        indexCursorEpoch: dateToEpoch(addDaysISO(todayLocalISO(), 1)),
+        indexCursorEpoch: dateToEpoch(addDaysISO(s.saleTo, 1)),
         indexPage: 1,
         saleIds: [],
         detailIds: [],
@@ -51,8 +55,10 @@ export async function startSync(steps: { appointments: boolean; sales: boolean }
     if (!session) throw new Error('Not logged in. Open app.mangomint.com and sign in first.');
     const job = newJob(steps, settings);
     await saveJob(job);
-    const parts = [steps.appointments && 'appointments', steps.sales && 'sales'].filter(Boolean).join(' and ');
-    await log('info', `Started: collecting ${parts} from ${fmtDateRange(settings, steps)}.`);
+    const parts: string[] = [];
+    if (steps.appointments) parts.push(`appointments ${job.appointmentFrom} to ${job.appointmentTo}`);
+    if (steps.sales) parts.push(`sales ${job.saleFrom} to ${job.saleTo}`);
+    await log('info', `Started: collecting ${parts.join(' and ')}.`);
     await kick();
 }
 
@@ -137,11 +143,15 @@ export async function maybeRun(): Promise<void> {
                 await saveJob(j);
                 break;
             }
+            // doUnit() may complete the job by setting phase = 'done' (and status =
+            // 'done'). Check the phase: j.status is narrowed to 'running' above, so
+            // comparing it against 'done' would not compile.
             if (j.phase === 'done') {
                 await onJobFinished(j);
             } else if (wasPhase !== j.phase) {
                 await onPhaseChanged(j);
             }
+            // Guarded save: honor a pause that happened while the unit was running.
             const current = await getJob();
             if (current && current.status !== 'running') break;
             await saveJob(j);
@@ -189,24 +199,16 @@ async function requireSession(): Promise<SessionInfo> {
 }
 
 async function doUnit(job: SyncJob): Promise<void> {
-    const settings = await getSettings();
     const session = await requireSession();
     switch (job.phase) {
         case 'staff': return unitStaff(job, session);
-        case 'appointments': return unitAppointments(job, settings, session);
-        case 'sales-index': return unitSalesIndex(job, settings, session);
+        case 'appointments': return unitAppointments(job, session);
+        case 'sales-index': return unitSalesIndex(job, session);
         case 'sales-details': return unitSaleDetails(job, session);
         case 'done':
             job.status = 'done';
             return;
     }
-}
-
-function fmtDateRange(s: Settings, steps: { appointments: boolean; sales: boolean }): string {
-    const bits: string[] = [];
-    if (steps.appointments) bits.push(`appointments from ${s.appointmentFrom}`);
-    if (steps.sales) bits.push(`sales from ${s.saleFrom}`);
-    return bits.join(', ');
 }
 
 function advanceAfterAppointments(job: SyncJob): void {
@@ -240,7 +242,7 @@ async function unitStaff(job: SyncJob, session: SessionInfo): Promise<void> {
     job.staffIds = staffIds;
     job.staffIndex = 0;
     const settings = await getSettings();
-    job.cursorEpoch = dateToEpoch(addDaysISO(addMonthsClamped(todayLocalISO(), settings.forwardMonths), 1));
+    job.cursorEpoch = dateToEpoch(addDaysISO(job.appointmentTo, 1));
     job.preferredDays = settings.preferredWindowDays;
     job.phase = 'appointments';
 
@@ -297,7 +299,8 @@ function extractAppointments(resp: any, ctx: { staffId: number; staffName: strin
     return out;
 }
 
-async function unitAppointments(job: SyncJob, s: Settings, session: SessionInfo): Promise<void> {
+async function unitAppointments(job: SyncJob, session: SessionInfo): Promise<void> {
+    const settings = await getSettings();
     const staffIds = job.staffIds;
     if (job.staffIndex >= staffIds.length) {
         job.currentStaffName = undefined;
@@ -313,11 +316,11 @@ async function unitAppointments(job: SyncJob, s: Settings, session: SessionInfo)
         ? [rec.firstName, rec.lastName].filter((x: string) => x && x !== '').join(' ') || `Staff #${staffId}`
         : `Former staff #${staffId}`;
 
-    const startEpoch = dateToEpoch(s.appointmentFrom);
+    const startEpoch = dateToEpoch(job.appointmentFrom);
     if (job.cursorEpoch <= startEpoch) {
         job.staffIndex++;
-        job.cursorEpoch = dateToEpoch(addDaysISO(addMonthsClamped(todayLocalISO(), s.forwardMonths), 1));
-        job.preferredDays = s.preferredWindowDays;
+        job.cursorEpoch = dateToEpoch(addDaysISO(job.appointmentTo, 1));
+        job.preferredDays = settings.preferredWindowDays;
         return;
     }
 
@@ -395,7 +398,7 @@ async function unitAppointments(job: SyncJob, s: Settings, session: SessionInfo)
     const records = extractAppointments(resp, { staffId, staffName, startDate, endDate: requestedLastDate });
     await putAppointmentsMerged(records);
 
-    if (s.keepWindowsLog) {
+    if (settings.keepWindowsLog) {
         await addWindowLog({
             ...resp,
             _fetch: {
@@ -420,8 +423,9 @@ async function unitAppointments(job: SyncJob, s: Settings, session: SessionInfo)
 
 // ---- sales index -------------------------------------------------------------
 
-async function unitSalesIndex(job: SyncJob, s: Settings, session: SessionInfo): Promise<void> {
-    const startEpoch = dateToEpoch(s.saleFrom);
+async function unitSalesIndex(job: SyncJob, session: SessionInfo): Promise<void> {
+    const settings = await getSettings();
+    const startEpoch = dateToEpoch(job.saleFrom);
 
     if (job.indexCursorEpoch <= startEpoch) {
         const unique = [...new Set(job.saleIds)].sort((a, b) => b - a);
@@ -432,7 +436,7 @@ async function unitSalesIndex(job: SyncJob, s: Settings, session: SessionInfo): 
     }
 
     const remainingDays = Math.ceil((job.indexCursorEpoch - startEpoch) / 86400);
-    const wd = Math.min(s.salesWindowDays, remainingDays);
+    const wd = Math.min(settings.salesWindowDays, remainingDays);
     const windowStartEpoch = job.indexCursorEpoch - wd * 86400;
     const windowStartDate = epochToDate(windowStartEpoch);
     const windowEndDate = epochToDate(job.indexCursorEpoch);
@@ -442,7 +446,7 @@ async function unitSalesIndex(job: SyncJob, s: Settings, session: SessionInfo): 
         page: job.indexPage,
         initialLoad: job.indexPage === 1,
         viewSettings: {
-            locationIds: s.locationIds,
+            locationIds: settings.locationIds,
             saleDateStart: windowStartDate,
             saleDateEndExclusive: windowEndDate,
             staffId: null,
