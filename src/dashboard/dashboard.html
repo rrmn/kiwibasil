@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MangoMint Data Exporter</title>
+  <link rel="stylesheet" href="dashboard.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">M</div>
+      <div>
+        <h1>MangoMint Data Exporter</h1>
+        <p class="subtitle">Appointments · Sales · Payments · Processed report</p>
+      </div>
+    </div>
+    <div id="session-badge" class="badge badge-muted">Checking session…</div>
+  </header>
+
+  <main>
+    <div id="tab-warning" class="banner banner-warn hidden">
+      No MangoMint tab is open. For the most reliable requests, keep
+      <a href="https://app.mangomint.com" target="_blank" rel="noreferrer">app.mangomint.com</a>
+      open in a tab while syncing.
+    </div>
+    <div id="auth-warning" class="banner banner-error hidden">
+      You are not logged in to MangoMint (or the session expired).
+      <a href="https://app.mangomint.com" target="_blank" rel="noreferrer">Open app.mangomint.com</a>,
+      sign in, then come back.
+    </div>
+
+    <section class="card">
+      <h2>Sync</h2>
+      <div class="sync-controls">
+        <label class="check"><input type="checkbox" id="chk-appointments" checked /> Appointments</label>
+        <label class="check"><input type="checkbox" id="chk-sales" checked /> Sales</label>
+        <button id="btn-sync-all" class="btn btn-primary">Sync All</button>
+        <button id="btn-sync-appts" class="btn">Appointments only</button>
+        <button id="btn-sync-sales" class="btn">Sales only</button>
+        <button id="btn-pause" class="btn btn-warn hidden">Pause</button>
+        <button id="btn-resume" class="btn btn-primary hidden">Resume</button>
+      </div>
+
+      <div id="job-panel" class="job-panel hidden">
+        <div class="job-row">
+          <span id="job-phase" class="job-phase">—</span>
+          <span id="job-status" class="badge">—</span>
+        </div>
+        <div class="progress"><div id="progress-bar" class="progress-bar" style="width:0%"></div></div>
+        <div id="job-detail" class="job-detail">—</div>
+        <div id="job-stats" class="job-stats"></div>
+        <div id="job-error" class="banner banner-error hidden"></div>
+      </div>
+      <div id="no-job" class="muted">No sync has run yet. Data from previous runs is kept and merged.</div>
+    </section>
+
+    <section id="failures-card" class="card hidden">
+      <h2>Needs attention</h2>
+      <div id="failed-windows-wrap" class="hidden">
+        <h3>Failed appointment windows</h3>
+        <pre id="failed-windows-list" class="mono"></pre>
+        <p class="muted">The sync stopped to guarantee no silent data loss. Resume to retry.</p>
+      </div>
+      <div id="failed-sales-wrap" class="hidden">
+        <h3>Failed sales</h3>
+        <pre id="failed-sales-list" class="mono"></pre>
+        <button id="btn-retry-failed" class="btn">Retry failed sales</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Data &amp; Export</h2>
+      <p id="counts-line" class="muted">—</p>
+      <p class="muted small">CSVs are generated on demand from the local database — always up to date.</p>
+      <div class="export-actions">
+        <button id="btn-export-zip" class="btn btn-primary">Download everything (.zip)</button>
+        <span id="export-status" class="muted"></span>
+      </div>
+      <div id="export-buttons" class="export-grid"></div>
+    </section>
+
+    <section class="card">
+      <h2>Settings</h2>
+      <div class="settings-grid">
+        <label>Appointments from
+          <input type="date" id="set-appt-from" />
+        </label>
+        <label>Sales from
+          <input type="date" id="set-sale-from" />
+        </label>
+        <label>Location IDs (comma-separated)
+          <input type="text" id="set-locations" placeholder="1" />
+        </label>
+        <label>Forward horizon (months)
+          <input type="number" id="set-forward-months" min="0" max="24" />
+        </label>
+        <label>Appointment window (days)
+          <input type="number" id="set-window-days" min="1" max="366" />
+        </label>
+        <label>Sales window (days)
+          <input type="number" id="set-sales-window-days" min="1" max="62" />
+        </label>
+        <label class="check wide">
+          <input type="checkbox" id="set-keep-windows" /> Keep raw window audit log (windows.jsonl)
+        </label>
+        <label>Request transport
+          <select id="set-transport">
+            <option value="auto">Auto (tab preferred)</option>
+            <option value="tab">Via MangoMint tab only</option>
+            <option value="sw">Service worker only</option>
+          </select>
+        </label>
+      </div>
+      <div class="settings-actions">
+        <button id="btn-save-settings" class="btn btn-primary">Save settings</button>
+        <span id="settings-saved" class="muted"></span>
+      </div>
+      <p id="learned-info" class="muted small"></p>
+    </section>
+
+    <section class="card danger">
+      <h2>Danger zone</h2>
+      <button id="btn-clear-data" class="btn btn-danger">Clear all stored data</button>
+    </section>
+
+    <section class="card">
+      <h2>Log <button id="btn-clear-logs" class="btn btn-small">Clear</button></h2>
+      <pre id="log-view" class="log-view mono"></pre>
+    </section>
+  </main>
+
+  <script type="module" src="dashboard.js"></script>
+</body>
+</html>

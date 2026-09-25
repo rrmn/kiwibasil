@@ -1,0 +1,633 @@
+// ---------------------------------------------------------------------------
+// jq primitive ports
+// ---------------------------------------------------------------------------
+
+/** jq @csv: strings quoted ("" escape), numbers/booleans bare, null → empty. */
+export function csvEscape(v: any): string {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'boolean') return v ? 'true' : 'false';
+    if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
+    if (typeof v === 'string') return '"' + v.replace(/"/g, '""') + '"';
+    return '"' + JSON.stringify(v).replace(/"/g, '""') + '"';
+}
+
+export function toCsv(rows: any[][]): string {
+    return rows.map((r) => r.map(csvEscape).join(',')).join('\n') + '\n';
+}
+
+/** jq join_values: drop null/'' → tostring → unique (jq's unique SORTS) → "; " */
+export function joinValues(arr: any[]): string {
+    const seen = new Set<string>();
+    for (const v of arr) {
+        if (v === null || v === undefined || v === '') continue;
+        seen.add(String(v));
+    }
+    return [...seen].sort().join('; ');
+}
+
+/** process.sh uniq_values: order-preserving dedupe. */
+export function uniqStable(arr: any[]): any[] {
+    const seen = new Set<any>();
+    const out: any[] = [];
+    for (const v of arr) {
+        if (v === null || v === undefined || v === '') continue;
+        if (seen.has(v)) continue;
+        seen.add(v);
+        out.push(v);
+    }
+    return out;
+}
+
+export function joinedStable(arr: any[]): string {
+    return uniqStable(arr).map(String).join('; ');
+}
+
+export function fullName(client: any): string {
+    return [client?.firstName ?? '', client?.lastName ?? ''].filter((s) => s !== '').join(' ');
+}
+
+/** staff_name() from the appointment CSV programs (uses staff.json staffById). */
+export function staffNameFromDirectory(id: any, staffById: Record<string, any>): string | null {
+    if (id === null || id === undefined) return null;
+    const key = String(id);
+    const s = staffById?.[key];
+    if (s == null) return `Staff #${key}`;
+    const name = [s.firstName ?? '', s.lastName ?? ''].filter((x) => x !== '').join(' ');
+    return name === '' ? `Staff #${key}` : name;
+}
+
+const num = (v: any): number => {
+    if (v === null || v === undefined || v === '') return 0;
+    if (typeof v === 'number') return v;
+    if (typeof v === 'string') {
+        const n = Number(v);
+        return Number.isNaN(n) ? 0 : n;
+    }
+    return 0;
+};
+
+const positive = (v: number) => Math.abs(v);
+
+/** process.sh money(): fixed 2-decimal string, rounded to cents. */
+export function money(v: any): string {
+    const cents = Math.round(num(v) * 100);
+    const sign = cents < 0 ? '-' : '';
+    const abs = Math.abs(cents);
+    const whole = Math.floor(abs / 100);
+    const frac = abs % 100;
+    return `${sign}${whole}.${frac < 10 ? '0' + frac : frac}`;
+}
+
+// ---------------------------------------------------------------------------
+// Appointments
+// ---------------------------------------------------------------------------
+
+export function generateAppointmentsCsv(appts: any[], staffById: Record<string, any>): string {
+    const rows: any[][] = [
+        [
+            'appointment_id', 'start_at_local', 'end_at_local', 'duration_mins', 'workflow_status',
+            'sale_id', 'location_id', 'appointment_group_id', 'total_price', 'part_count',
+            'service_ids', 'staff_ids', 'staff_names', 'additional_staff_ids', 'additional_staff_names',
+            'resource_ids', 'client_id', 'client_name', 'client_first_name', 'client_last_name',
+            'client_email', 'client_phone', 'client_normalized_phone', 'client_source', 'client_notes',
+            'is_first_appointment', 'created_at', 'created_by_id', 'created_by_name',
+            'updated_at', 'updated_by_id', 'updated_by_name', 'finalized_at', 'finalize_deadline_at',
+            'cancelled_at', 'cancellation_type', 'cancelled_by', 'cancelled_by_name',
+            'can_modify_appointment', 'appointment_notes',
+            'online_booking_first_name', 'online_booking_last_name', 'online_booking_email',
+            'online_booking_phone', 'online_booking_normalized_phone',
+            'online_booking_booked_for_first_name', 'online_booking_booked_for_last_name',
+            'online_booking_address_line1', 'online_booking_address_line2', 'online_booking_address_city',
+            'online_booking_address_state', 'online_booking_address_province', 'online_booking_address_zipcode',
+            'open_conversation_id', 'self_check_in_clicked_at', 'self_check_in_staff_ready_sent_at',
+            'waiting_status_start_at', 'fetched_via_staff_ids', 'fetched_via_staff_names',
+        ],
+    ];
+
+    for (const a of appts) {
+        const parts: any[] = a.appointmentParts ?? [];
+        const staffIds = uniqStable(parts.map((p) => p.staffId).filter((v) => v != null));
+        const additionalStaffIds = uniqStable(parts.map((p) => p.additionalStaffId).filter((v) => v != null));
+        const ends = parts.map((p) => p.endAtLocal).filter((v) => v != null);
+        const endAtLocal = ends.length === 0 ? null : ends.reduce((m, x) => (x > m ? x : m));
+        const duration = parts.length === 0 ? 0 : parts.reduce((s, p) => s + (p.durationInMins ?? 0), 0);
+
+        rows.push([
+            a.id ?? a._appointmentId,
+            a.startAtLocal ?? null,
+            endAtLocal,
+            duration,
+            a.workflowStatus ?? null,
+            a.saleId ?? null,
+            a.locationId ?? null,
+            a.appointmentGroupId ?? null,
+            a.totalPrice ?? null,
+            parts.length,
+            joinValues(parts.map((p) => p.serviceId)),
+            joinValues(staffIds),
+            joinValues(staffIds.map((id) => staffNameFromDirectory(id, staffById))),
+            joinValues(additionalStaffIds),
+            joinValues(additionalStaffIds.map((id) => staffNameFromDirectory(id, staffById))),
+            joinValues([...(a.resourceIds ?? []), ...parts.flatMap((p) => p?.resourceIds ?? [])]),
+            a.client?.id ?? null,
+            fullName(a.client ?? {}),
+            a.client?.firstName ?? null,
+            a.client?.lastName ?? null,
+            a.client?.email ?? null,
+            a.client?.phone ?? null,
+            a.client?.normalizedPhone ?? null,
+            a.client?.source ?? null,
+            a.client?.notes ?? null,
+            a.isFirstAppointment ?? null,
+            a.createdAt ?? null,
+            a.createdById ?? null,
+            a.createdByFullName ?? null,
+            a.updatedAt ?? null,
+            a.updatedById ?? null,
+            a.updatedByFullName ?? null,
+            a.finalizedAt ?? null,
+            a.finalizeDeadlineAt ?? null,
+            a.cancelledAt ?? null,
+            a.cancellationType ?? null,
+            a.cancelledBy ?? null,
+            a.cancelledByFullName ?? null,
+            a.canModifyAppointment ?? null,
+            a.notes ?? null,
+            a.onlineBookingFirstName ?? null,
+            a.onlineBookingLastName ?? null,
+            a.onlineBookingEmail ?? null,
+            a.onlineBookingPhone ?? null,
+            a.onlineBookingNormalizedPhone ?? null,
+            a.onlineBookingBookedForFirstName ?? null,
+            a.onlineBookingBookedForLastName ?? null,
+            a.onlineBookingAddressLine1 ?? null,
+            a.onlineBookingAddressLine2 ?? null,
+            a.onlineBookingAddressCity ?? null,
+            a.onlineBookingAddressState ?? null,
+            a.onlineBookingAddressProvince ?? null,
+            a.onlineBookingAddressZipcode ?? null,
+            a.openConversationId ?? null,
+            a.selfCheckInClickedAt ?? null,
+            a.selfCheckInStaffReadySentAt ?? null,
+            a.waitingStatusStartAt ?? null,
+            joinValues(a._fetchedViaStaffIds ?? []),
+            joinValues(a._fetchedViaStaffNames ?? []),
+        ]);
+    }
+    return toCsv(rows);
+}
+
+export function generateAppointmentPartsCsv(appts: any[], staffById: Record<string, any>): string {
+    const rows: any[][] = [
+        [
+            'appointment_id', 'appointment_start_at_local', 'workflow_status', 'sale_id', 'location_id',
+            'client_id', 'client_name', 'part_index', 'part_start_at_local', 'part_end_at_local',
+            'duration_mins', 'processing_time_duration', 'finishing_time_duration',
+            'pre_buffer_duration', 'post_buffer_duration', 'service_id', 'staff_id', 'staff_name',
+            'additional_staff_id', 'additional_staff_name', 'staff_requested_type',
+            'additional_staff_requested_type', 'price', 'user_adjusted_time', 'resource_ids',
+            'service_option_ids', 'service_addon_count', 'service_customization_count',
+        ],
+    ];
+
+    for (const a of appts) {
+        const parts: any[] = a.appointmentParts ?? [];
+        parts.forEach((part, idx) => {
+            rows.push([
+                a.id ?? a._appointmentId,
+                a.startAtLocal ?? null,
+                a.workflowStatus ?? null,
+                a.saleId ?? null,
+                a.locationId ?? null,
+                a.client?.id ?? null,
+                fullName(a.client ?? {}),
+                idx + 1,
+                part.startAtLocal ?? null,
+                part.endAtLocal ?? null,
+                part.durationInMins ?? null,
+                part.processingTimeDuration ?? null,
+                part.finishingTimeDuration ?? null,
+                part.preBufferDuration ?? null,
+                part.postBufferDuration ?? null,
+                part.serviceId ?? null,
+                part.staffId ?? null,
+                staffNameFromDirectory(part.staffId, staffById),
+                part.additionalStaffId ?? null,
+                staffNameFromDirectory(part.additionalStaffId, staffById),
+                part.staffRequestedType ?? null,
+                part.additionalStaffRequestedType ?? null,
+                part.price ?? null,
+                part.userAdjustedTime ?? null,
+                joinValues(part.resourceIds ?? []),
+                joinValues(part.serviceOptionIds ?? []),
+                (part.serviceAddons ?? []).length,
+                (part.serviceCustomizations ?? []).length,
+            ]);
+        });
+    }
+    return toCsv(rows);
+}
+
+// ---------------------------------------------------------------------------
+// Sales
+// ---------------------------------------------------------------------------
+
+export function generateSalesCsv(salesDetails: any[]): string {
+    const rows: any[][] = [
+        [
+            'sale_id', 'sale_date', 'created_at', 'updated_at', 'closed_at', 'created_by',
+            'created_by_full_name', 'closed_by', 'closed_by_full_name', 'location_id', 'client_id',
+            'client_first_name', 'client_last_name', 'client_email', 'client_phone', 'client_source',
+            'appointment_ids', 'service_names', 'staff_names', 'sales_channels', 'payment_channels',
+            'payment_methods', 'payment_processors', 'payment_other_methods', 'card_brands',
+            'subtotal', 'tax_total', 'gratuity_total', 'total', 'payment_total',
+            'transaction_sum_total', 'remaining_balance', 'refund_count', 'refund_transaction_total',
+            'has_unpaid_balance', 'empty_sale', 'voided_at', 'is_group_sale', 'group_id', 'notes',
+        ],
+    ];
+
+    for (const rec of salesDetails) {
+        const d = rec.saleData ?? {};
+        const s = d.sale ?? {};
+        const lines: any[] = d.lines?.list ?? [];
+        const txs: any[] = Object.values(d.saleTransactions?.byId ?? {});
+        const payments: any[] = d.payments?.list ?? [];
+        const assoc: Record<string, string> = d.associatedStaffNamesById ?? {};
+        const refunds = txs.filter((t) => t.transactionType === 'Refund');
+
+        rows.push([
+            s.id ?? null,
+            s.saleDate ?? null,
+            s.createdAt ?? null,
+            s.updatedAt ?? null,
+            s.closedAt ?? null,
+            s.createdBy ?? null,
+            s.createdByFullName ?? null,
+            s.closedBy ?? null,
+            s.closedByFullName ?? null,
+            s.locationId ?? null,
+            s.client?.id ?? null,
+            s.client?.firstName ?? null,
+            s.client?.lastName ?? null,
+            s.client?.email ?? null,
+            s.client?.phone ?? null,
+            s.client?.source ?? null,
+            joinValues(s.appointmentIds ?? []),
+            joinValues(lines.map((l) => l.name)),
+            joinValues(
+                lines
+                    .flatMap((l) => [l.staffId, l.additionalStaffId])
+                    .filter((v) => v != null)
+                    .map((id) => assoc[String(id)]),
+            ),
+            joinValues(txs.map((t) => t.channel)),
+            joinValues(payments.map((p) => p.paymentChannel)),
+            joinValues(payments.map((p) => p.paymentMethod)),
+            joinValues(txs.map((t) => t.processor)),
+            joinValues(txs.map((t) => t.otherSubMethod ?? t.transactionOtherMethod)),
+            joinValues(payments.map((p) => p.cardBrand)),
+            d.subTotal ?? null,
+            s.taxTotal ?? null,
+            d.gratuities?.gratuityTotal ?? null,
+            s.total ?? null,
+            d.payments?.paymentTotal ?? null,
+            s.transactionSumTotal ?? null,
+            d.remainingBalance ?? null,
+            refunds.length,
+            refunds.length === 0 ? 0 : refunds.reduce((sum, t) => sum + num(t.amount ?? 0), 0),
+            s.hasUnpaidBalance ?? null,
+            s.emptySale ?? null,
+            s.voidedAt ?? null,
+            s.isGroupSale ?? null,
+            s.groupId ?? null,
+            s.notes ?? null,
+        ]);
+    }
+    return toCsv(rows);
+}
+
+export function generateSaleLinesCsv(salesDetails: any[]): string {
+    const rows: any[][] = [
+        [
+            'sale_id', 'sale_date', 'line_id', 'line_uuid', 'line_type', 'appointment_id', 'staff_id',
+            'staff_name', 'additional_staff_id', 'additional_staff_name', 'name', 'service_id',
+            'product_id', 'price', 'custom_price', 'quantity', 'discount_pct', 'tax_pct', 'offer_id',
+            'offer_name', 'offer_discount_pct', 'offer_discount_amount', 'guest_client_full_name',
+            'package_credit', 'has_manual_price_override', 'raw_line_json',
+        ],
+    ];
+
+    for (const rec of salesDetails) {
+        const d = rec.saleData ?? {};
+        const s = d.sale ?? {};
+        const assoc: Record<string, string> = d.associatedStaffNamesById ?? {};
+        for (const line of d.lines?.list ?? []) {
+            rows.push([
+                s.id ?? null,
+                s.saleDate ?? null,
+                line.id ?? null,
+                line.uuid ?? null,
+                line.type ?? null,
+                line.appointmentId ?? null,
+                line.staffId ?? null,
+                line.staffId == null ? null : assoc[String(line.staffId)] ?? null,
+                line.additionalStaffId ?? null,
+                line.additionalStaffId == null ? null : assoc[String(line.additionalStaffId)] ?? null,
+                line.name ?? null,
+                line.serviceId ?? null,
+                line.productId ?? null,
+                line.price ?? null,
+                line.customPrice ?? null,
+                line.quantity ?? null,
+                line.discountPct ?? null,
+                line.taxPct ?? null,
+                line.offerId ?? null,
+                line.offerName ?? null,
+                line.offerDiscountPct ?? null,
+                line.offerDiscountAmount ?? null,
+                line.guestClientFullName ?? null,
+                line.packageCredit == null ? null : JSON.stringify(line.packageCredit),
+                line.hasManualPriceOverride ?? null,
+                JSON.stringify(line),
+            ]);
+        }
+    }
+    return toCsv(rows);
+}
+
+export function generateTransactionsCsv(salesDetails: any[]): string {
+    const rows: any[][] = [
+        [
+            'sale_id', 'sale_date', 'transaction_id', 'sale_payment_id', 'created_at', 'transaction_type',
+            'amount', 'channel', 'processor', 'method', 'other_sub_method', 'transaction_method',
+            'transaction_other_method', 'reference', 'refund_id', 'refunded_transaction_id',
+            'refunded_transaction_sale_id', 'card_brand', 'card_last4', 'card_present', 'is_deposit',
+            'merchant_display_name', 'raw_transaction_json',
+        ],
+    ];
+
+    for (const rec of salesDetails) {
+        const d = rec.saleData ?? {};
+        const s = d.sale ?? {};
+        const paymentById: Record<string, any> = Object.fromEntries(
+            (d.payments?.list ?? []).map((p: any) => [String(p.id), p]),
+        );
+        for (const tx of Object.values(d.saleTransactions?.byId ?? {}) as any[]) {
+            const payment = tx.salePaymentId == null ? {} : paymentById[String(tx.salePaymentId)] ?? {};
+            rows.push([
+                s.id ?? null,
+                s.saleDate ?? null,
+                tx.transactionId ?? null,
+                tx.salePaymentId ?? null,
+                tx.createdAt ?? null,
+                tx.transactionType ?? null,
+                tx.amount ?? null,
+                tx.channel ?? null,
+                tx.processor ?? null,
+                tx.method ?? null,
+                tx.otherSubMethod ?? null,
+                tx.transactionMethod ?? null,
+                tx.transactionOtherMethod ?? null,
+                tx.reference ?? null,
+                tx.refundId ?? null,
+                tx.refundedTransactionId ?? null,
+                tx.refundedTransactionSaleId ?? null,
+                payment.cardBrand ?? null,
+                payment.last4 ?? null,
+                payment.cardPresent ?? null,
+                payment.isDeposit ?? null,
+                payment.merchantDisplayName ?? null,
+                JSON.stringify(tx),
+            ]);
+        }
+    }
+    return toCsv(rows);
+}
+
+export function generatePaymentsCsv(salesDetails: any[]): string {
+    const rows: any[][] = [
+        [
+            'sale_id', 'sale_date', 'payment_id', 'sale_payment_type', 'payment_method', 'payment_channel',
+            'amount', 'completed', 'voided_at', 'failed_at', 'failed_error', 'refunded_amount',
+            'other_sub_method', 'card_present', 'card_brand', 'card_last4', 'card_exp_month',
+            'card_exp_year', 'merchant_display_name', 'client_saved_card_id', 'tip_amount', 'is_deposit',
+            'is_zero_dollar_payment', 'mt_status', 'cp_flow_status', 'cash_drawer_name', 'raw_payment_json',
+        ],
+    ];
+
+    for (const rec of salesDetails) {
+        const d = rec.saleData ?? {};
+        const s = d.sale ?? {};
+        for (const payment of d.payments?.list ?? []) {
+            rows.push([
+                s.id ?? null,
+                s.saleDate ?? null,
+                payment.id ?? null,
+                payment.salePaymentType ?? null,
+                payment.paymentMethod ?? null,
+                payment.paymentChannel ?? null,
+                payment.amount ?? null,
+                payment.completed ?? null,
+                payment.voidedAt ?? null,
+                payment.failedAt ?? null,
+                payment.failedError ?? null,
+                payment.refundedAmount ?? null,
+                payment.otherSubMethod ?? null,
+                payment.cardPresent ?? null,
+                payment.cardBrand ?? null,
+                payment.last4 ?? null,
+                payment.cardExpMonth ?? null,
+                payment.cardExpYear ?? null,
+                payment.merchantDisplayName ?? null,
+                payment.clientSavedCardId ?? null,
+                payment.tipAmount ?? null,
+                payment.isDeposit ?? null,
+                payment.isZeroDollarPayment ?? null,
+                payment.mtStatus ?? null,
+                payment.cpFlowStatus ?? null,
+                payment.cashDrawerName ?? null,
+                JSON.stringify(payment),
+            ]);
+        }
+    }
+    return toCsv(rows);
+}
+
+export function generateGratuitiesCsv(salesDetails: any[]): string {
+    const rows: any[][] = [['sale_id', 'sale_date', 'gratuity_id', 'staff_id', 'staff_name', 'amount']];
+    for (const rec of salesDetails) {
+        const d = rec.saleData ?? {};
+        const s = d.sale ?? {};
+        const assoc: Record<string, string> = d.associatedStaffNamesById ?? {};
+        for (const tip of d.gratuities?.list ?? []) {
+            rows.push([
+                s.id ?? null,
+                s.saleDate ?? null,
+                tip.id ?? null,
+                tip.staffId ?? null,
+                tip.staffId == null ? null : assoc[String(tip.staffId)] ?? null,
+                tip.amount ?? null,
+            ]);
+        }
+    }
+    return toCsv(rows);
+}
+
+export function generateRefundsCsv(salesDetails: any[]): string {
+    const rows: any[][] = [['sale_id', 'sale_date', 'refund_json']];
+    for (const rec of salesDetails) {
+        const d = rec.saleData ?? {};
+        const s = d.sale ?? {};
+        for (const refund of d.refunds ?? []) {
+            rows.push([s.id ?? null, s.saleDate ?? null, JSON.stringify(refund)]);
+        }
+    }
+    return toCsv(rows);
+}
+
+// ---------------------------------------------------------------------------
+// Processed report (mangomint-process.sh) — appointment_status/sale_status
+// headers are disambiguated (the bash version had "status" twice).
+// ---------------------------------------------------------------------------
+
+function serviceRevenue(line: any): number {
+    const base = num(line.customPrice ?? line.price ?? 0);
+    let v: number;
+    if (line.offerDiscountAmount != null) v = base - num(line.offerDiscountAmount);
+    else if (line.offerDiscountPct != null) v = base * (1 - num(line.offerDiscountPct) / 100);
+    else if (line.discountPct != null) v = base * (1 - num(line.discountPct) / 100);
+    else v = base;
+    return v < 0 ? 0 : v;
+}
+
+function productRevenue(line: any): number {
+    if (line.totalPrice != null) return num(line.totalPrice);
+    const unitPrice = num(line.customUnitPrice ?? line.unitPrice ?? 0);
+    const quantity = num(line.quantity ?? 1);
+    const base = unitPrice * quantity;
+    let v: number;
+    if (line.offerDiscountAmount != null) v = base - num(line.offerDiscountAmount);
+    else if (line.offerDiscountPct != null) v = base * (1 - num(line.offerDiscountPct) / 100);
+    else if (line.discountPct != null) v = base * (1 - num(line.discountPct) / 100);
+    else v = base;
+    return v < 0 ? 0 : v;
+}
+
+export function generateProcessedCsv(salesDetails: any[], appointments: any[]): string {
+    const appointmentsById = new Map<string, any>();
+    for (const a of appointments) {
+        const id = a.id ?? a._appointmentId;
+        if (id != null) appointmentsById.set(String(id), a);
+    }
+
+    const rows: any[][] = [
+        [
+            'id', 'date_sales', 'date_appointment', 'appointment_status', 'sales_channel', 'client_name',
+            'staff_name', 'service_revenue', 'retail_revenue', 'tip_revenue', 'net_revenue',
+            'gross_revenue', 'payment_total', 'refunded_total', 'sale_status',
+        ],
+    ];
+
+    for (const rec of salesDetails) {
+        const data = rec.saleData ?? {};
+        const sale = data.sale ?? {};
+        const lines: any[] = data.lines?.list ?? [];
+        const assoc: Record<string, string> = data.associatedStaffNamesById ?? {};
+
+        const appointmentIds = uniqStable([
+            ...(sale.appointmentIds ?? []),
+            ...lines.map((l) => l.appointmentId).filter((v) => v != null),
+        ]);
+
+        const appointmentDates = joinedStable(
+            appointmentIds
+                .map((id) => appointmentsById.get(String(id))?.startAtLocal)
+                .filter((v) => v != null)
+                .map((s: string) => s.split('T')[0]),
+        );
+        const appointmentStatus = joinedStable(
+            appointmentIds.map((id) => appointmentsById.get(String(id))?.workflowStatus).filter((v) => v != null),
+        );
+
+        const txChannels = (data.saleTransactions?.idList ?? [])
+            .map((tid: any) => data.saleTransactions?.byId?.[String(tid)]?.channel)
+            .filter((v: any) => v != null && v !== '');
+        const channelList =
+            txChannels.length > 0
+                ? txChannels
+                : (data.payments?.list ?? []).map((p: any) => p.paymentChannel).filter((v: any) => v != null && v !== '');
+        const salesChannel = joinedStable(channelList);
+
+        const saleClientName = fullName(sale.client ?? {});
+        const clientName =
+            saleClientName !== ''
+                ? saleClientName
+                : joinedStable(lines.map((l) => l.guestClientFullName).filter((v) => v != null && v !== ''));
+
+        const staffIds = uniqStable(lines.flatMap((l) => [l.staffId, l.additionalStaffId]).filter((v) => v != null));
+        const staffNames = joinedStable(staffIds.map((id) => assoc[String(id)] ?? `Staff #${id}`));
+
+        const svc = lines.filter((l) => l.type === 'Service');
+        const prd = lines.filter((l) => l.type === 'Product');
+        const serviceRev = svc.length === 0 ? 0 : svc.reduce((s, l) => s + serviceRevenue(l), 0);
+        const retailRev = prd.length === 0 ? 0 : prd.reduce((s, l) => s + productRevenue(l), 0);
+
+        const tipRevenue =
+            data.gratuities?.gratuityTotal != null
+                ? num(data.gratuities.gratuityTotal)
+                : (data.gratuities?.list ?? []).reduce((s: number, t: any) => s + num(t.amount), 0);
+
+        const netRevenue = serviceRev + retailRev;
+        const grossRevenue = netRevenue + tipRevenue;
+
+        const paymentTotal =
+            data.payments?.paymentTotal != null
+                ? num(data.payments.paymentTotal)
+                : (data.payments?.list ?? [])
+                    .filter((p: any) => (p.completed ?? false) === true && p.voidedAt == null && p.failedAt == null)
+                    .reduce((s: number, p: any) => s + num(p.amount), 0);
+
+        const refundObjectTotal = (data.refunds ?? [])
+            .filter((r: any) => (r.deletedAt ?? r.deleteAt ?? null) == null)
+            .reduce((s: number, r: any) => s + num(r.total), 0);
+
+        const txRefundTotal = Object.values(data.saleTransactions?.byId ?? {})
+            .filter((t: any) => t.transactionType === 'Refund')
+            .reduce((s: number, t: any) => s + positive(num(t.amount)), 0);
+
+        const refundedTotal = refundObjectTotal !== 0 ? refundObjectTotal : txRefundTotal;
+
+        const saleTotal = num(sale.total);
+        const saleStatus =
+            sale.voidedAt != null
+                ? 'Voided'
+                : sale.closedAt == null
+                    ? 'Open'
+                    : refundedTotal > 0 && saleTotal > 0 && refundedTotal >= saleTotal - 0.005
+                        ? 'Fully Refunded'
+                        : refundedTotal > 0
+                            ? 'Partially Refunded'
+                            : (sale.hasUnpaidBalance ?? false) === true
+                                ? 'Unpaid Balance'
+                                : 'Closed';
+
+        rows.push([
+            sale.id ?? null,
+            sale.saleDate ?? null,
+            appointmentDates,
+            appointmentStatus,
+            salesChannel,
+            clientName,
+            staffNames,
+            money(serviceRev),
+            money(retailRev),
+            money(tipRevenue),
+            money(netRevenue),
+            money(grossRevenue),
+            money(paymentTotal),
+            money(refundedTotal),
+            saleStatus,
+        ]);
+    }
+    return toCsv(rows);
+}

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="popup.css" />
+</head>
+
+<body>
+    <div class="header">
+        <div class="logo">M</div>
+        <div class="title">MangoMint Exporter</div>
+        <div id="session-dot" class="dot dot-muted" title=""></div>
+    </div>
+
+    <div id="popup-status" class="status">Checking…</div>
+    <div id="popup-counts" class="counts"></div>
+
+    <div class="progress">
+        <div id="popup-progress" class="progress-bar" style="width:0%"></div>
+    </div>
+    <div id="popup-job" class="job"></div>
+
+    <div class="actions">
+        <button id="btn-sync" class="btn btn-primary">Sync All</button>
+        <button id="btn-pause-resume" class="btn hidden">Pause</button>
+    </div>
+    <button id="btn-open-dash" class="btn btn-wide">Open Dashboard</button>
+
+    <script type="module" src="popup.js"></script>
+</body>
+
+</html>

@@ -1,0 +1,481 @@
+import type { SessionInfo, Settings, SyncJob } from '../types.js';
+import { apiJson, AuthError } from '../lib/api.js';
+import { getSession } from '../lib/auth.js';
+import {
+    getSettings, getStaff, setStaff, getJob, saveJob,
+    putAppointmentsMerged, putSale, addWindowLog,
+} from '../lib/db.js';
+import { log } from '../lib/log.js';
+import { dateToEpoch, epochToDate, todayLocalISO, addDaysISO, addMonthsClamped } from '../lib/dates.js';
+
+const API_APPOINTMENTS = 'https://app.mangomint.com/api/v1/appointments';
+const API_STAFF = 'https://app.mangomint.com/api/v1/company-settings/staff';
+const API_SALES_LIST = 'https://app.mangomint.com/api/v2/sales';
+const API_SALE_DETAIL = 'https://app.mangomint.com/api/v1.1/sales';
+
+let runnerActive = false;
+let cancelRequested = false;
+
+export function isRunnerActive(): boolean {
+    return runnerActive;
+}
+
+function newJob(steps: { appointments: boolean; sales: boolean }, s: Settings): SyncJob {
+    return {
+        id: crypto.randomUUID(),
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        steps,
+        phase: steps.appointments ? 'staff' : 'sales-index',
+        staffIds: [],
+        staffIndex: 0,
+        cursorEpoch: dateToEpoch(addDaysISO(addMonthsClamped(todayLocalISO(), s.forwardMonths), 1)),
+        preferredDays: s.preferredWindowDays,
+        indexCursorEpoch: dateToEpoch(addDaysISO(todayLocalISO(), 1)),
+        indexPage: 1,
+        saleIds: [],
+        detailIds: [],
+        detailIndex: 0,
+        failedSaleIds: [],
+        failedWindows: [],
+        stats: { windows: 0, appointmentObjects: 0, salesFetched: 0 },
+    };
+}
+
+export async function startSync(steps: { appointments: boolean; sales: boolean }): Promise<void> {
+    const existing = await getJob();
+    if (existing?.status === 'running') throw new Error('A sync job is already running.');
+    const settings = await getSettings();
+    const session = await getSession();
+    if (!session) throw new Error('Not logged in. Open app.mangomint.com and sign in first.');
+    const job = newJob(steps, settings);
+    await saveJob(job);
+    await log('info', `Sync started (${[steps.appointments && 'appointments', steps.sales && 'sales'].filter(Boolean).join(' + ')}).`);
+    void maybeRun();
+}
+
+export async function pauseJob(): Promise<void> {
+    cancelRequested = true;
+    const job = await getJob();
+    if (job?.status === 'running') {
+        job.status = 'paused';
+        await saveJob(job);
+        await log('info', 'Sync paused.');
+    }
+}
+
+export async function resumeJob(): Promise<void> {
+    const job = await getJob();
+    if (job && (job.status === 'paused' || job.status === 'error')) {
+        job.status = 'running';
+        job.error = undefined;
+        job.authBlocked = undefined;
+        await saveJob(job);
+        await log('info', 'Sync resumed.');
+        void maybeRun();
+    }
+}
+
+export async function retryFailedSales(): Promise<void> {
+    const prev = await getJob();
+    const failed = prev?.failedSaleIds ?? [];
+    if (failed.length === 0) throw new Error('No failed sale IDs to retry.');
+    const settings = await getSettings();
+    const job = newJob({ appointments: false, sales: true }, settings);
+    job.phase = 'sales-details';
+    job.detailIds = [...failed].sort((a, b) => b - a);
+    await saveJob(job);
+    await log('info', `Retrying ${failed.length} failed sale(s)…`);
+    void maybeRun();
+}
+
+async function heartbeat(): Promise<void> {
+    try { await chrome.storage.local.set({ 'mm-heartbeat': Date.now() }); } catch { /* ignore */ }
+}
+
+/** Watchdog entry point (alarm + SW startup). Resumes a crashed/killed runner. */
+export async function maybeRun(): Promise<void> {
+    if (runnerActive) return;
+    const job = await getJob();
+    if (job?.status !== 'running') return;
+    runnerActive = true;
+    cancelRequested = false;
+    try {
+        for (; ;) {
+            const j = await getJob();
+            if (!j || j.status !== 'running') break;
+            if (cancelRequested) {
+                j.status = 'paused';
+                await saveJob(j);
+                break;
+            }
+            await heartbeat();
+            try {
+                await doUnit(j);
+            } catch (e) {
+                if (e instanceof AuthError) {
+                    j.status = 'error';
+                    j.authBlocked = true;
+                    j.error = `${e.message}. Log in to app.mangomint.com again, then press Resume.`;
+                } else {
+                    j.status = 'error';
+                    j.error = String((e as Error)?.message ?? e);
+                }
+                await log('error', `Job stopped: ${j.error}`);
+                await saveJob(j);
+                break;
+            }
+            // Guarded save: honor a pause that happened while the unit was running.
+            const current = await getJob();
+            if (current && current.status !== 'running') break;
+            await saveJob(j);
+            if (j.status !== 'running') { await saveJob(j); break; }
+            await new Promise((r) => setTimeout(r, 80));
+        }
+    } finally {
+        runnerActive = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Phase units
+// ---------------------------------------------------------------------------
+
+async function requireSession(): Promise<SessionInfo> {
+    const session = await getSession();
+    if (!session) throw new AuthError(0);
+    return session;
+}
+
+async function doUnit(job: SyncJob): Promise<void> {
+    const settings = await getSettings();
+    const session = await requireSession();
+    switch (job.phase) {
+        case 'staff': return unitStaff(job, session);
+        case 'appointments': return unitAppointments(job, settings, session);
+        case 'sales-index': return unitSalesIndex(job, settings, session);
+        case 'sales-details': return unitSaleDetails(job, session);
+        case 'done':
+            job.status = 'done';
+            return;
+    }
+}
+
+function advanceAfterAppointments(job: SyncJob): void {
+    if (job.steps.sales) {
+        job.phase = 'sales-index';
+        void log('info', 'Appointments phase complete. Starting sales index…');
+    } else {
+        job.phase = 'done';
+        job.status = 'done';
+        void log('info', 'DONE. Appointments sync finished.');
+    }
+}
+
+// ---- staff -----------------------------------------------------------------
+
+async function unitStaff(job: SyncJob, session: SessionInfo): Promise<void> {
+    await log('info', 'Fetching staff list…');
+    const resp = await apiJson(API_STAFF, 'POST', { includeProducts: true }, session);
+
+    const valid =
+        resp && typeof resp === 'object' &&
+        resp.staffById && typeof resp.staffById === 'object' &&
+        Array.isArray(resp.staffIdList) &&
+        resp.listMetadata && typeof resp.listMetadata === 'object';
+    if (!valid) throw new Error('Staff endpoint returned an unexpected response shape.');
+
+    await setStaff(resp);
+
+    const active: number[] = resp.staffIdList ?? [];
+    const archived: number[] = Object.values(resp.listMetadata?.archivedStaffIdsByLocationId ?? {}).flat() as number[];
+    const staffIds = [...new Set([...active, ...archived].map(Number))].sort((a, b) => a - b);
+
+    job.staffIds = staffIds;
+    job.staffIndex = 0;
+    const settings = await getSettings();
+    job.cursorEpoch = dateToEpoch(addDaysISO(addMonthsClamped(todayLocalISO(), settings.forwardMonths), 1));
+    job.preferredDays = settings.preferredWindowDays;
+    job.phase = 'appointments';
+
+    await log('info', `Staff discovered: ${active.length} current, ${new Set(archived).size} archived.`);
+}
+
+// ---- appointments -------------------------------------------------------------
+
+function validAppointmentResponse(resp: any, staffId: number): boolean {
+    return !!(
+        resp &&
+        resp.appointments && typeof resp.appointments === 'object' &&
+        resp.appointments.byId && typeof resp.appointments.byId === 'object' &&
+        resp.appointments.idsByDay && typeof resp.appointments.idsByDay === 'object' &&
+        resp.calendarObjects && typeof resp.calendarObjects === 'object' &&
+        resp.calendarObjects.appointmentsById && typeof resp.calendarObjects.appointmentsById === 'object' &&
+        resp.calendarObjects.calendarObjectsByDay && typeof resp.calendarObjects.calendarObjectsByDay === 'object' &&
+        (Number(resp.objectId) === staffId || Number(resp.serviceProviderId) === staffId)
+    );
+}
+
+function extractAppointments(resp: any, ctx: { staffId: number; staffName: string; startDate: string; endDate: string }): any[] {
+    const entries: Array<{ id: string; source: string; value: any }> = [];
+    for (const [k, v] of Object.entries(resp.appointments?.byId ?? {})) {
+        entries.push({ id: k, source: 'appointments.byId', value: v });
+    }
+    for (const [k, v] of Object.entries(resp.calendarObjects?.appointmentsById ?? {})) {
+        entries.push({ id: k, source: 'calendarObjects.appointmentsById', value: v });
+    }
+
+    const byId = new Map<string, { sources: string[]; merged: any }>();
+    for (const e of entries) {
+        const key = String(e.id);
+        let g = byId.get(key);
+        if (!g) { g = { sources: [], merged: {} }; byId.set(key, g); }
+        g.sources.push(e.source);
+        if (e.value && typeof e.value === 'object') g.merged = { ...g.merged, ...e.value };
+    }
+
+    const out: any[] = [];
+    for (const [id, g] of byId) {
+        const numeric = Number(id);
+        out.push({
+            ...g.merged,
+            _id: id,
+            _appointmentId: Number.isFinite(numeric) ? numeric : id,
+            _apiSources: [...new Set(g.sources)],
+            _fetchedViaStaffIds: [ctx.staffId],
+            _fetchedViaStaffNames: [ctx.staffName],
+            _fetchStartDates: [ctx.startDate],
+            _fetchEndDatesInclusive: [ctx.endDate],
+        });
+    }
+    return out;
+}
+
+async function unitAppointments(job: SyncJob, s: Settings, session: SessionInfo): Promise<void> {
+    const staffIds = job.staffIds;
+    if (job.staffIndex >= staffIds.length) {
+        job.currentStaffName = undefined;
+        job.currentWindowLabel = undefined;
+        advanceAfterAppointments(job);
+        return;
+    }
+
+    const staffId = staffIds[job.staffIndex];
+    const staff = await getStaff();
+    const rec = staff?.staffById?.[String(staffId)];
+    const staffName = rec
+        ? [rec.firstName, rec.lastName].filter((x: string) => x && x !== '').join(' ') || `Staff #${staffId}`
+        : `Archived staff #${staffId}`;
+
+    const startEpoch = dateToEpoch(s.appointmentFrom);
+    if (job.cursorEpoch <= startEpoch) {
+        await log('info', `Staff ${job.staffIndex + 1}/${staffIds.length} ${staffName}: done.`);
+        job.staffIndex++;
+        job.cursorEpoch = dateToEpoch(addDaysISO(addMonthsClamped(todayLocalISO(), s.forwardMonths), 1));
+        job.preferredDays = s.preferredWindowDays;
+        return;
+    }
+
+    job.currentStaffName = staffName;
+
+    const remainingDays = Math.ceil((job.cursorEpoch - startEpoch) / 86400);
+    let windowDays = Math.min(job.preferredDays, remainingDays);
+
+    // Adaptive window-halving loop — exact port of the bash inner loop.
+    let resp: any = null;
+    let startDate = '';
+    let requestedLastDate = '';
+    let windowStartEpoch = 0;
+
+    for (; ;) {
+        windowStartEpoch = job.cursorEpoch - windowDays * 86400;
+        startDate = epochToDate(windowStartEpoch);
+        requestedLastDate = epochToDate(job.cursorEpoch - 86400);
+        job.currentWindowLabel = `${startDate} → ${requestedLastDate}`;
+
+        const payload = {
+            startDate,
+            numDays: windowDays,
+            objectId: staffId,
+            objectType: 'Staff',
+            showAllAppointments: false,
+            forceIncludeAppointmentId: null,
+        };
+
+        let candidate: any = null;
+        try {
+            candidate = await apiJson(API_APPOINTMENTS, 'POST', payload, session);
+        } catch (e) {
+            if (e instanceof AuthError) throw e;
+            candidate = null; // any transport/HTTP failure → treat as invalid response → halve
+        }
+
+        if (candidate && validAppointmentResponse(candidate, staffId)) {
+            const days = Object.keys(candidate.appointments.idsByDay).sort();
+            if (
+                days.length === windowDays &&
+                days[0] === startDate &&
+                days[days.length - 1] === requestedLastDate
+            ) {
+                const listed = new Set<string>();
+                for (const arr of Object.values(candidate.appointments.idsByDay as Record<string, any[]>)) {
+                    for (const id of arr) listed.add(String(id));
+                }
+                const objects = new Set<string>([
+                    ...Object.keys(candidate.appointments.byId ?? {}),
+                    ...Object.keys(candidate.calendarObjects?.appointmentsById ?? {}),
+                ].map(String));
+                let subset = true;
+                for (const id of listed) if (!objects.has(id)) { subset = false; break; }
+                if (subset) { resp = candidate; break; }
+            }
+        }
+
+        if (windowDays === 1) {
+            const failedWindow = `${staffId},${startDate}`;
+            job.failedWindows = [...(job.failedWindows ?? []), failedWindow];
+            job.status = 'error';
+            job.error =
+                `MangoMint did not return a valid one-day appointment window for ${staffName} (ID ${staffId}) ` +
+                `on ${startDate}. No data was skipped. Resolve the issue and press Resume to retry.`;
+            await log('error', job.error);
+            return;
+        }
+
+        const next = Math.max(1, Math.floor(windowDays / 2));
+        await log('warn', `Staff ${staffId}: reducing window ${windowDays} → ${next} days.`);
+        windowDays = next;
+        job.preferredDays = next;
+        await heartbeat();
+    }
+
+    const records = extractAppointments(resp, { staffId, staffName, startDate, endDate: requestedLastDate });
+    await putAppointmentsMerged(records);
+
+    if (s.keepWindowsLog) {
+        await addWindowLog({
+            ...resp,
+            _fetch: {
+                requestedStaffId: staffId,
+                requestedStaffName: staffName,
+                requestedStartDate: startDate,
+                requestedEndDateInclusive: requestedLastDate,
+                requestedNumDays: windowDays,
+            },
+        });
+    }
+
+    const objectCount = new Set([
+        ...Object.keys(resp.appointments?.byId ?? {}),
+        ...Object.keys(resp.calendarObjects?.appointmentsById ?? {}),
+    ].map(String)).size;
+    const listedCount = new Set(
+        Object.values(resp.appointments?.idsByDay ?? {}).flat().map(String),
+    ).size;
+
+    job.stats.windows++;
+    job.stats.appointmentObjects += objectCount;
+    job.cursorEpoch = windowStartEpoch;
+
+    await log(
+        'info',
+        `Staff ${job.staffIndex + 1}/${staffIds.length} ${staffName} | ${startDate} → ${requestedLastDate}: ` +
+        `${objectCount} objects; ${listedCount} IDs listed.`,
+    );
+}
+
+// ---- sales index -------------------------------------------------------------
+
+async function unitSalesIndex(job: SyncJob, s: Settings, session: SessionInfo): Promise<void> {
+    const startEpoch = dateToEpoch(s.saleFrom);
+
+    if (job.indexCursorEpoch <= startEpoch) {
+        const unique = [...new Set(job.saleIds)].sort((a, b) => b - a);
+        job.detailIds = unique;
+        job.detailIndex = 0;
+        job.phase = 'sales-details';
+        await log('info', `Unique sales discovered in timeframe: ${unique.length}`);
+        return;
+    }
+
+    const remainingDays = Math.ceil((job.indexCursorEpoch - startEpoch) / 86400);
+    const wd = Math.min(s.salesWindowDays, remainingDays);
+    const windowStartEpoch = job.indexCursorEpoch - wd * 86400;
+    const windowStartDate = epochToDate(windowStartEpoch);
+    const windowEndDate = epochToDate(job.indexCursorEpoch);
+    job.currentWindowLabel = `${windowStartDate} → ${windowEndDate} (page ${job.indexPage})`;
+
+    const payload = {
+        page: job.indexPage,
+        initialLoad: job.indexPage === 1,
+        viewSettings: {
+            locationIds: s.locationIds,
+            saleDateStart: windowStartDate,
+            saleDateEndExclusive: windowEndDate,
+            staffId: null,
+            saleId: null,
+            status: null,
+            fromAmount: null,
+            toAmount: null,
+            paymentChannel: null,
+            paymentProcessor: null,
+            paymentMethod: null,
+            otherSubMethod: null,
+            clientId: null,
+        },
+        search: null,
+    };
+
+    const resp = await apiJson(API_SALES_LIST, 'POST', payload, session);
+
+    const valid =
+        resp && Array.isArray(resp.idList) &&
+        resp.byId && typeof resp.byId === 'object' &&
+        typeof resp.noMoreData === 'boolean';
+    if (!valid) throw new Error('Sales index returned an unexpected response shape.');
+
+    for (const listId of resp.idList as any[]) {
+        const saleId = resp.byId[String(listId)]?.saleId;
+        if (saleId != null) job.saleIds.push(Number(saleId));
+    }
+
+    if (resp.noMoreData === true) {
+        job.indexCursorEpoch = windowStartEpoch;
+        job.indexPage = 1;
+    } else {
+        job.indexPage++;
+    }
+}
+
+// ---- sales details -----------------------------------------------------------
+
+async function unitSaleDetails(job: SyncJob, session: SessionInfo): Promise<void> {
+    if (job.detailIndex >= job.detailIds.length) {
+        job.phase = 'done';
+        job.status = 'done';
+        job.currentStaffName = undefined;
+        job.currentWindowLabel = undefined;
+        const failed = job.failedSaleIds.length;
+        await log('info', `DONE. Sales fetched this run: ${job.detailIds.length}; failed: ${failed}.`);
+        if (failed > 0) {
+            await log('warn', `Failed sale IDs: ${job.failedSaleIds.join(', ')} — use "Retry failed" to fetch them again.`);
+        }
+        return;
+    }
+
+    const saleId = job.detailIds[job.detailIndex];
+    job.currentWindowLabel = `Sale ${saleId} (${job.detailIndex + 1}/${job.detailIds.length})`;
+
+    try {
+        const detail = await apiJson(`${API_SALE_DETAIL}/${saleId}`, 'GET', null, session);
+        if (detail?.saleData?.sale?.id == null) throw new Error('Missing saleData.sale.id');
+        detail._id = String(detail.saleData.sale.id);
+        await putSale(detail);
+        job.stats.salesFetched++;
+    } catch (e) {
+        if (e instanceof AuthError) throw e;
+        job.failedSaleIds.push(saleId);
+        await log('warn', `Sale ${saleId}: ${(e as Error)?.message ?? e}`);
+    }
+    job.detailIndex++;
+}
