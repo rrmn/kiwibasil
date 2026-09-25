@@ -6,7 +6,7 @@ import { getSession } from './auth.js';
 import {
     appointmentsSheet, appointmentPartsSheet, salesSheet, saleLinesSheet, transactionsSheet,
     paymentsSheet, gratuitiesSheet, refundsSheet, processedSheet, staffSheet, clientsSheet,
-    sheetToCsv, friendlyHeader, pickColumns, type Sheet,
+    locationsSheet, sheetToCsv, friendlyHeader, pickColumns, type Sheet,
 } from './sheets.js';
 import { buildXlsx } from './xlsx.js';
 import { buildZip, type ZipEntry } from './zip.js';
@@ -42,13 +42,18 @@ export const EXCEL_SHEETS: SheetMeta[] = [
     },
     {
         id: 'staff', sheetName: 'Staff', csvFile: 'mangomint-staff.csv',
-        description: 'Everyone who ever worked for you, including archived profiles.',
+        description: 'Everyone who ever worked for you, including archived profiles recovered from history.',
         defaultSelected: true,
     },
     {
         id: 'tips', sheetName: 'Tips', csvFile: 'mangomint-gratuities.csv',
         description: 'Tip per staff member per sale, ready for payroll.',
         defaultSelected: true,
+    },
+    {
+        id: 'locations', sheetName: 'Locations', csvFile: 'mangomint-locations.csv',
+        description: 'Your locations with names, recovered from appointment data.',
+        defaultSelected: false,
     },
     {
         id: 'refunds', sheetName: 'Refunds', csvFile: 'mangomint-refunds.csv',
@@ -132,8 +137,9 @@ function buildSheet(id: string, ctx: ExportContext): Sheet {
         case 'sales-report': return processedSheet(ctx.sales, ctx.appts);
         case 'appointments': return appointmentsSheet(ctx.appts, ctx.staffById, ctx.catalog);
         case 'clients': return clientsSheet(ctx.clients, ctx.sales, ctx.appts, ctx.staffById);
-        case 'staff': return staffSheet(ctx.staff);
+        case 'staff': return staffSheet(ctx.staff, ctx.sales, ctx.appts);
         case 'tips': return gratuitiesSheet(ctx.sales);
+        case 'locations': return locationsSheet(ctx.appts);
         case 'refunds': return refundsSheet(ctx.sales);
         case 'sale-items': return saleLinesSheet(ctx.sales);
         case 'appointment-services': return appointmentPartsSheet(ctx.appts, ctx.staffById, ctx.catalog);

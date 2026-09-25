@@ -109,4 +109,5 @@ export interface StateSnapshot {
     hasTab: boolean;
     dateRange: { appointments: { from: string | null; to: string | null }; sales: { from: string | null; to: string | null } };
     columnPrefs: Record<string, string[]>;
+    lastSync: { at: string; steps: { appointments: boolean; sales: boolean } } | null;
 }

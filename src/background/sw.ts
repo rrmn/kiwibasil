@@ -3,10 +3,12 @@ import { registerHeaderCapture } from '../lib/headers.js';
 import {
     getSettings, saveSettings, getJob, getMeta, setMeta, count, getLearnedHeaders,
     clearAllData, getAppointmentDateRange, getSaleDateRange, getColumnPrefs, saveColumnPrefs,
+    getStaff, setStaff, putClients, putAppointmentsMerged, putSale, normalizeAppointmentForStorage,
 } from '../lib/db.js';
 import { getLogs, clearLogs, log } from '../lib/log.js';
 import { apiJson, hasMangomintTab } from '../lib/api.js';
 import { todayLocalISO, addDaysISO, daysAgoISO, minISO, maxISO } from '../lib/dates.js';
+import { parseBackupFiles } from '../lib/backup.js';
 import * as jobs from './jobs.js';
 import type { Settings, StateSnapshot } from '../types.js';
 
@@ -58,7 +60,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 async function getState(): Promise<StateSnapshot> {
-    const [session, settings, job, apptCount, saleCount, clientCount, windowCount, learned, hasTab, apptRange, saleRange, columnPrefs] =
+    const [session, settings, job, apptCount, saleCount, clientCount, windowCount, learned, hasTab, apptRange, saleRange, columnPrefs, lastSync] =
         await Promise.all([
             getSession(),
             getSettings(),
@@ -72,6 +74,7 @@ async function getState(): Promise<StateSnapshot> {
             getAppointmentDateRange(),
             getSaleDateRange(),
             getColumnPrefs(),
+            getMeta('lastSync'),
         ]);
     return {
         ok: true,
@@ -86,6 +89,7 @@ async function getState(): Promise<StateSnapshot> {
         hasTab,
         dateRange: { appointments: apptRange, sales: saleRange },
         columnPrefs,
+        lastSync: (lastSync as StateSnapshot['lastSync']) ?? null,
     };
 }
 
@@ -104,9 +108,62 @@ function validateSettings(s: Partial<Settings>): Settings {
         validateRange(s.saleFrom ?? '', s.saleTo ?? '', 'Sales');
     }
     if (s.locationIds !== undefined && (!Array.isArray(s.locationIds) || s.locationIds.length === 0 || !s.locationIds.every((n) => Number.isInteger(n) && n > 0))) {
-        throw new Error('Locations must be a comma-separated list of numbers, e.g. 1 or 1, 2.');
+        throw new Error('Location IDs must be a comma-separated list of numbers, e.g. 1 or 1, 2.');
     }
     return { ...s } as Settings;
+}
+
+async function importBackup(filesPayload: Array<{ name: string; base64: string }>): Promise<any> {
+    const files: File[] = filesPayload.map((f) => {
+        const bin = atob(f.base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new File([bytes], f.name);
+    });
+    const data = await parseBackupFiles(files);
+
+    let staffImported = false;
+    if (data.staff) {
+        await setStaff(data.staff);
+        staffImported = true;
+    }
+
+    const clientRecs = data.clients
+        .filter((c) => c && c.id != null)
+        .map((c) => ({ ...c, _id: String(c.id) }));
+    await putClients(clientRecs);
+
+    const apptRecs = data.appointments
+        .map((a) => normalizeAppointmentForStorage(a))
+        .filter((a): a is any => a != null);
+    await putAppointmentsMerged(apptRecs);
+
+    let salesImported = 0;
+    for (const raw of data.sales) {
+        const rec = raw && typeof raw === 'object' ? { ...raw } : null;
+        if (!rec) continue;
+        if (rec._id == null) {
+            const saleId = rec.saleData?.sale?.id;
+            if (saleId == null) continue;
+            rec._id = String(saleId);
+        }
+        await putSale(rec);
+        salesImported++;
+    }
+
+    const result = {
+        files: data.fileNames.length,
+        staff: staffImported,
+        clients: clientRecs.length,
+        appointments: apptRecs.length,
+        sales: salesImported,
+    };
+    await log(
+        'info',
+        `Backup imported: ${result.appointments} appointments, ${result.sales} sales, ${result.clients} clients` +
+        `${staffImported ? ', staff list' : ''}.`,
+    );
+    return { ok: true, ...result };
 }
 
 async function handleMessage(msg: any): Promise<any> {
@@ -155,6 +212,12 @@ async function handleMessage(msg: any): Promise<any> {
             }
             await saveColumnPrefs(prefs as Record<string, string[]>);
             return { ok: true };
+        }
+
+        case 'import-backup': {
+            const files = msg.files;
+            if (!Array.isArray(files) || files.length === 0) throw new Error('No files provided.');
+            return importBackup(files);
         }
 
         case 'start-sync':

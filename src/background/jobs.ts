@@ -179,6 +179,7 @@ async function onPhaseChanged(j: SyncJob): Promise<void> {
 
 async function onJobFinished(j: SyncJob): Promise<void> {
     j.endedAtEpoch = Date.now();
+    await setMeta('lastSync', { at: new Date().toISOString(), steps: j.steps });
     const parts: string[] = [];
     if (j.steps.appointments) parts.push('appointments');
     if (j.steps.sales) parts.push(`sales (this range: ${j.stats.salesFetched})`);

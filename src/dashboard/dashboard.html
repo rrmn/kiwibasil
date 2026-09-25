@@ -123,11 +123,12 @@
 
       <!-- done -->
       <div id="sync-done" class="mt-5 hidden">
-        <div class="flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50/70 p-4">
+        <div id="sync-done-box" class="flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50/70 p-4">
           <div class="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-500 text-white">✓</div>
-          <div>
-            <div class="text-sm font-semibold text-slate-900">All caught up!</div>
+          <div class="min-w-0 flex-1">
+            <div id="sync-done-title" class="text-sm font-semibold text-slate-900">Sync finished</div>
             <div id="sync-done-msg" class="text-xs text-slate-500"></div>
+            <button id="btn-check-new" class="btn-secondary mt-3 hidden">Check for new data</button>
           </div>
         </div>
       </div>
@@ -165,6 +166,11 @@
           <p class="mb-3 text-xs text-slate-500">Backup copies of the local database. You normally do not need these.</p>
           <button id="btn-export-zip" class="btn-secondary mb-3 w-full">Download backup (ZIP)</button>
           <div id="export-buttons" class="grid gap-1.5 sm:grid-cols-2"></div>
+          <div class="mt-4 border-t border-slate-200 pt-4">
+            <button id="btn-import-backup" class="btn-secondary w-full">Restore a backup…</button>
+            <input type="file" id="import-file" multiple accept=".json,.jsonl,.zip" class="hidden" />
+            <p id="import-status" class="mt-2 text-xs text-slate-400"></p>
+          </div>
         </div>
       </details>
     </section>
@@ -197,8 +203,9 @@
               <input type="date" id="set-sale-to" min="2017-01-01" class="input" />
             </div>
           </div>
-          <label class="block text-xs font-semibold text-slate-500">Locations
+          <label class="block text-xs font-semibold text-slate-500 sm:col-span-2">Location IDs
             <input type="text" id="set-locations" class="input mt-1.5" placeholder="1 or 1, 2" />
+            <span id="location-names-hint" class="mt-1 block text-[11px] font-normal text-slate-400"></span>
           </label>
           <label class="flex items-center gap-2 text-xs font-semibold text-slate-500 sm:col-span-2">
             <input type="checkbox" id="set-keep-windows" class="h-4 w-4 accent-brand-500" />
@@ -243,12 +250,8 @@
         <h3 id="col-modal-title" class="text-base font-bold text-slate-900">Columns</h3>
         <button id="col-modal-close" class="btn-ghost text-lg leading-none">×</button>
       </div>
-      <p class="mb-4 text-xs text-slate-500">Choose which columns appear and in which order.</p>
+      <p class="mb-4 text-xs text-slate-500">Choose which columns appear in this tab.</p>
       <div id="col-list" class="flex-1 space-y-1 overflow-y-auto"></div>
-      <div id="col-add-row" class="mt-3 hidden items-center gap-2">
-        <select id="col-add-select" class="input flex-1"></select>
-        <button id="col-add-btn" class="btn-secondary flex-shrink-0">Add</button>
-      </div>
       <div class="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-4">
         <button id="col-reset" class="btn-ghost">Restore defaults</button>
         <button id="col-save" class="btn-primary">Save</button>

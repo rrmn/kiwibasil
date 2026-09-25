@@ -44,6 +44,23 @@ function fmtDuration(ms: number): string {
     return `${h} h ${m % 60} min`;
 }
 
+function todayISO(): string {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function daysAgoISO(days: number): string {
+    const d = new Date(Date.now() - days * 86400000);
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function addDaysISO(iso: string, days: number): string {
+    const d = new Date(Date.parse(iso + 'T00:00:00Z') + days * 86400000);
+    return d.toISOString().slice(0, 10);
+}
+
 // ---------------------------------------------------------------------------
 // Overall progress (appointments ≈ 55%, sales-index ≈ 5%, sale details ≈ 37%, clients ≈ 3%)
 // ---------------------------------------------------------------------------
@@ -172,8 +189,36 @@ function renderSync(state: StateSnapshot): void {
     } else if (job.status === 'done') {
         showOnly('sync-done');
         setCircle('step2-circle', 'done');
-        $('sync-done-msg').textContent =
-            `${state.counts.appointments.toLocaleString()} appointments, ${state.counts.sales.toLocaleString()} sales and ${state.counts.clients.toLocaleString()} clients are saved on this computer.`;
+
+        // Honest coverage statement: compare stored ranges against today.
+        const today = todayISO();
+        const ar = state.dateRange.appointments;
+        const sr = state.dateRange.sales;
+        const apptsCurrent = !job.steps.appointments || (ar.to != null && ar.to >= today);
+        const salesCurrent = !job.steps.sales || (sr.to != null && sr.to >= today);
+        const lastSyncAt = state.lastSync?.at ? new Date(state.lastSync.at).toLocaleString() : null;
+
+        const box = $('sync-done-box');
+        if (apptsCurrent && salesCurrent) {
+            box.className = 'flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50/70 p-4';
+            $('sync-done-title').textContent = 'Up to date';
+            $('sync-done-msg').textContent =
+                `${state.counts.appointments.toLocaleString()} appointments, ${state.counts.sales.toLocaleString()} sales and ` +
+                `${state.counts.clients.toLocaleString()} clients are saved on this computer` +
+                (lastSyncAt ? `, checked ${lastSyncAt}` : '') + '.';
+            hide('btn-check-new');
+        } else {
+            box.className = 'flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4';
+            $('sync-done-title').textContent = 'Sync finished';
+            const gaps: string[] = [];
+            if (!apptsCurrent && ar.to) gaps.push(`appointments coverage ends ${fmtDate(ar.to)}`);
+            if (!salesCurrent && sr.to) gaps.push(`sales coverage ends ${fmtDate(sr.to)}`);
+            $('sync-done-msg').textContent =
+                `${state.counts.appointments.toLocaleString()} appointments, ${state.counts.sales.toLocaleString()} sales and ` +
+                `${state.counts.clients.toLocaleString()} clients are saved` +
+                (gaps.length > 0 ? `, but ${gaps.join(' and ')}.` : '.');
+            show('btn-check-new');
+        }
     }
 
     // failures box (visible in any state)
@@ -234,12 +279,12 @@ function renderSheetList(state: StateSnapshot): void {
                         : '';
         const label = document.createElement('label');
         label.className =
-            'flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 transition-all hover:border-brand-400 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/60';
+            'grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 transition-all hover:border-brand-400 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/60';
         label.innerHTML =
-            `<input type="checkbox" data-sheet="${s.id}" class="mt-0.5 h-5 w-5 accent-brand-500"${selection.includes(s.id) ? ' checked' : ''} />` +
-            `<span class="min-w-0 flex-1"><span class="block text-sm font-semibold text-slate-900">${esc(s.sheetName)}<span class="font-normal text-slate-400">${rowsSuffix}</span></span>` +
+            `<input type="checkbox" data-sheet="${s.id}" class="h-5 w-5 accent-brand-500"${selection.includes(s.id) ? ' checked' : ''} />` +
+            `<span class="min-w-0"><span class="block text-sm font-semibold text-slate-900">${esc(s.sheetName)}<span class="font-normal text-slate-400">${rowsSuffix}</span></span>` +
             `<span class="block text-xs text-slate-500">${esc(s.description)}</span></span>` +
-            `<button type="button" class="btn-ghost flex-shrink-0" data-cols="${s.id}" title="Choose columns">Columns</button>`;
+            `<button type="button" class="btn-ghost px-2 text-base leading-none text-slate-400 hover:text-brand-600" data-cols="${s.id}" title="Column settings" aria-label="Column settings for ${esc(s.sheetName)}">⚙</button>`;
         list.appendChild(label);
     }
     list.querySelectorAll('input[data-sheet]').forEach((c) =>
@@ -267,34 +312,18 @@ let editorAll: string[] = [];
 function renderEditor(): void {
     const list = $('col-list');
     list.innerHTML = '';
-    editorCols.forEach((name, i) => {
-        const row = document.createElement('div');
-        row.className = 'flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2';
+    editorAll.forEach((name) => {
+        const on = editorCols.includes(name);
+        const row = document.createElement('label');
+        row.className =
+            'flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 transition ' +
+            (on ? 'border-brand-300 bg-brand-50/60' : 'border-slate-200 bg-slate-50 opacity-60 hover:opacity-100');
         row.innerHTML =
-            `<span class="min-w-0 flex-1 truncate text-xs font-medium text-slate-800">${esc(friendlyHeader(name))}</span>` +
-            `<span class="font-mono text-[10px] text-slate-400">${esc(name)}</span>` +
-            `<button type="button" data-up="${i}" class="btn-ghost px-2" title="Move up">↑</button>` +
-            `<button type="button" data-down="${i}" class="btn-ghost px-2" title="Move down">↓</button>` +
-            `<button type="button" data-del="${i}" class="btn-ghost px-2 text-red-500" title="Remove">×</button>`;
+            `<input type="checkbox" data-col="${esc(name)}" class="h-4 w-4 accent-brand-500"${on ? ' checked' : ''} />` +
+            `<span class="min-w-0 flex-1"><span class="block truncate text-xs font-medium text-slate-800">${esc(friendlyHeader(name))}</span>` +
+            `<span class="block truncate font-mono text-[10px] text-slate-400">${esc(name)}</span></span>`;
         list.appendChild(row);
     });
-    if (editorCols.length === 0) {
-        list.innerHTML = '<p class="p-3 text-center text-xs text-slate-400">No columns selected.</p>';
-    }
-
-    const removed = editorAll.filter((c) => !editorCols.includes(c));
-    const addRow = $('col-add-row');
-    if (removed.length > 0) {
-        addRow.classList.remove('hidden');
-        addRow.classList.add('flex');
-        const sel = $('col-add-select') as HTMLSelectElement;
-        sel.innerHTML = removed
-            .map((c) => `<option value="${esc(c)}">${esc(friendlyHeader(c))}</option>`)
-            .join('');
-    } else {
-        addRow.classList.add('hidden');
-        addRow.classList.remove('flex');
-    }
 }
 
 async function openColumnEditor(sheetId: string): Promise<void> {
@@ -328,27 +357,16 @@ $('col-modal-close').addEventListener('click', closeColumnEditor);
 $('col-modal').addEventListener('click', (e) => {
     if (e.target === $('col-modal')) closeColumnEditor();
 });
-$('col-list').addEventListener('click', (e) => {
-    const t = e.target as HTMLElement;
-    const btn = t.closest('button');
-    if (!btn) return;
-    const up = btn.getAttribute('data-up');
-    const down = btn.getAttribute('data-down');
-    const del = btn.getAttribute('data-del');
-    if (up !== null) {
-        const i = Number(up);
-        if (i > 0) [editorCols[i - 1], editorCols[i]] = [editorCols[i], editorCols[i - 1]];
-    } else if (down !== null) {
-        const i = Number(down);
-        if (i < editorCols.length - 1) [editorCols[i + 1], editorCols[i]] = [editorCols[i], editorCols[i + 1]];
-    } else if (del !== null) {
-        editorCols.splice(Number(del), 1);
+$('col-list').addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    const name = t.getAttribute('data-col');
+    if (!name) return;
+    if (t.checked) {
+        if (!editorCols.includes(name)) editorCols.push(name);
+        editorCols = editorAll.filter((c) => editorCols.includes(c));
+    } else {
+        editorCols = editorCols.filter((c) => c !== name);
     }
-    renderEditor();
-});
-$('col-add-btn').addEventListener('click', () => {
-    const v = ($('col-add-select') as HTMLSelectElement).value;
-    if (v && !editorCols.includes(v)) editorCols.push(v);
     renderEditor();
 });
 $('col-reset').addEventListener('click', () => {
@@ -402,19 +420,77 @@ function buildRawFileButtons(): void {
     }
 }
 
+// ---- import backup --------------------------------------------------------------
+
+async function fileToBase64(file: File): Promise<string> {
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let bin = '';
+    const CHUNK = 0x8000;
+    for (let i = 0; i < buf.length; i += CHUNK) {
+        bin += String.fromCharCode(...buf.subarray(i, i + CHUNK));
+    }
+    return btoa(bin);
+}
+
+$('btn-import-backup').addEventListener('click', () => $('import-file').click());
+$('import-file').addEventListener('change', async () => {
+    const input = $('import-file') as HTMLInputElement;
+    const files = [...(input.files ?? [])];
+    input.value = '';
+    if (files.length === 0) return;
+    $('import-status').textContent = 'Reading files…';
+    try {
+        const payload = await Promise.all(files.map(async (f) => ({ name: f.name, base64: await fileToBase64(f) })));
+        $('import-status').textContent = 'Importing…';
+        const resp = await send({ type: 'import-backup', files: payload });
+        if (!resp?.ok) throw new Error(resp?.error ?? 'Import failed.');
+        const bits: string[] = [];
+        if (resp.appointments) bits.push(`${resp.appointments.toLocaleString()} appointments`);
+        if (resp.sales) bits.push(`${resp.sales.toLocaleString()} sales`);
+        if (resp.clients) bits.push(`${resp.clients.toLocaleString()} clients`);
+        if (resp.staff) bits.push('staff list');
+        $('import-status').textContent = bits.length > 0 ? `Imported ${bits.join(', ')}.` : 'Nothing importable found in those files.';
+        void refresh();
+    } catch (e: any) {
+        $('import-status').textContent = `Import failed: ${e?.message ?? e}`;
+    }
+});
+
 // ---- settings -----------------------------------------------------------------
 
 let settingsLoaded = false;
 function fillSettings(state: StateSnapshot): void {
-    if (settingsLoaded) return;
-    settingsLoaded = true;
     const s = state.settings;
-    ($('set-appt-from') as HTMLInputElement).value = s.appointmentFrom;
-    ($('set-appt-to') as HTMLInputElement).value = s.appointmentTo;
-    ($('set-sale-from') as HTMLInputElement).value = s.saleFrom;
-    ($('set-sale-to') as HTMLInputElement).value = s.saleTo;
-    ($('set-locations') as HTMLInputElement).value = s.locationIds.join(', ');
-    ($('set-keep-windows') as HTMLInputElement).checked = s.keepWindowsLog;
+    if (!settingsLoaded) {
+        settingsLoaded = true;
+        ($('set-appt-from') as HTMLInputElement).value = s.appointmentFrom;
+        ($('set-appt-to') as HTMLInputElement).value = s.appointmentTo;
+        ($('set-sale-from') as HTMLInputElement).value = s.saleFrom;
+        ($('set-sale-to') as HTMLInputElement).value = s.saleTo;
+        ($('set-locations') as HTMLInputElement).value = s.locationIds.join(', ');
+        ($('set-keep-windows') as HTMLInputElement).checked = s.keepWindowsLog;
+    }
+    // Location names hint (recomputed as data grows).
+    void import('../lib/export.js').then(async ({ }) => {
+        try {
+            const { getAllAppointments } = await import('../lib/db.js');
+            const appts = await getAllAppointments();
+            const names = new Map<string, string | null>();
+            for (const a of appts) {
+                if (a?.locationId == null) continue;
+                const key = String(a.locationId);
+                if (!names.has(key)) names.set(key, a.locationName ?? a.location?.name ?? null);
+                else if (names.get(key) == null) names.set(key, a.locationName ?? a.location?.name ?? null);
+            }
+            const hint = $('location-names-hint');
+            if (names.size > 0) {
+                hint.textContent = 'Your locations: ' +
+                    [...names.entries()].sort((x, y) => Number(x[0]) - Number(y[0])).map(([id, n]) => `${id}${n ? ` = "${n}"` : ''}`).join(', ');
+            } else {
+                hint.textContent = 'Location names appear here after the first sync.';
+            }
+        } catch { /* non-critical */ }
+    });
 }
 
 async function saveSettings(): Promise<void> {
@@ -433,23 +509,6 @@ async function saveSettings(): Promise<void> {
     });
     $('settings-saved').textContent = resp?.ok ? 'Saved.' : `Error: ${resp?.error ?? 'unknown'}`;
     setTimeout(() => { $('settings-saved').textContent = ''; }, 3000);
-}
-
-function todayISO(): string {
-    const d = new Date();
-    const p = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-function daysAgoISO(days: number): string {
-    const d = new Date(Date.now() - days * 86400000);
-    const p = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
-function addDaysISO(iso: string, days: number): string {
-    const d = new Date(Date.parse(iso + 'T00:00:00Z') + days * 86400000);
-    return d.toISOString().slice(0, 10);
 }
 
 function setRanges(fromISO: string, apptTo: string, saleTo: string): void {
@@ -560,6 +619,26 @@ $('btn-clear-data').addEventListener('click', () => {
     if (confirm('Delete the local copy of all appointments and sales? You can sync again afterwards.')) {
         void send({ type: 'clear-data' }).then(refresh);
     }
+});
+
+$('btn-check-new').addEventListener('click', () => {
+    void (async () => {
+        const state: StateSnapshot = await send({ type: 'get-state' });
+        const today = todayISO();
+        const fromAppt = state.dateRange.appointments.to ?? daysAgoISO(7);
+        const fromSale = state.dateRange.sales.to ?? daysAgoISO(7);
+        await send({
+            type: 'save-settings',
+            settings: {
+                appointmentFrom: fromAppt,
+                appointmentTo: addDaysISO(today, 30),
+                saleFrom: fromSale,
+                saleTo: today,
+            },
+        });
+        await send({ type: 'start-sync', steps: { appointments: true, sales: true } });
+        void refresh();
+    })();
 });
 
 $('preset-90').addEventListener('click', () => setRanges(daysAgoISO(89), addDaysISO(todayISO(), 30), todayISO()));

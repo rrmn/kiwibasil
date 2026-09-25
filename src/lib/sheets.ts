@@ -132,33 +132,121 @@ const personName = (p: any): string | null => {
 };
 
 // ---------------------------------------------------------------------------
-// Staff
+// Locations (names recovered from synced appointments)
 // ---------------------------------------------------------------------------
 
-export function staffSheet(staffResponse: any): Sheet {
+export function locationsSheet(appts: any[]): Sheet {
+    const sheet: Sheet = {
+        name: 'Locations',
+        headers: ['location_id', 'location_name', 'appointments', 'first_appointment', 'last_appointment'],
+        rows: [],
+    };
+    const byId = new Map<string, { name: string | null; count: number; first: string | null; last: string | null }>();
+    for (const a of appts) {
+        if (a?.locationId == null) continue;
+        const key = String(a.locationId);
+        let g = byId.get(key);
+        if (!g) { g = { name: null, count: 0, first: null, last: null }; byId.set(key, g); }
+        g.count += 1;
+        const nm = a.locationName ?? a.location?.name ?? null;
+        if (nm && !g.name) g.name = nm;
+        const day = dateOnly(a.startAtLocal);
+        if (day) {
+            if (g.first === null || day < g.first) g.first = day;
+            if (g.last === null || day > g.last) g.last = day;
+        }
+    }
+    for (const [id, g] of [...byId.entries()].sort((x, y) => Number(x[0]) - Number(y[0]))) {
+        sheet.rows.push([Number(id), g.name ?? `Location ${id}`, g.count, g.first, g.last]);
+    }
+    return sheet;
+}
+
+// ---------------------------------------------------------------------------
+// Staff: union of API profiles + names recovered from sales and appointments
+// (this is how archived staff survive — MangoMint stops serving their profile)
+// ---------------------------------------------------------------------------
+
+export function staffSheet(staffResponse: any, salesDetails: any[], appts: any[]): Sheet {
     const sheet: Sheet = {
         name: 'Staff',
         headers: [
             'staff_id', 'first_name', 'last_name', 'display_name', 'email', 'phone',
-            'role', 'location_ids', 'archived',
+            'role', 'location_ids', 'archived', 'source',
         ],
         rows: [],
     };
     const byId: Record<string, any> = staffResponse?.staffById ?? {};
+    const activeIds = new Set<number>((staffResponse?.staffIdList ?? []).map(Number));
     const archivedIds = new Set<number>(
         (Object.values(staffResponse?.listMetadata?.archivedStaffIdsByLocationId ?? {}).flat() as any[]).map(Number),
     );
-    const rows = Object.values(byId).map((s: any): Cell[] => [
-        s?.id ?? null,
-        s?.firstName ?? null,
-        s?.lastName ?? null,
-        personName(s) ?? `Staff #${s?.id ?? '?'}`,
-        s?.email ?? s?.emailAddress ?? null,
-        s?.phone ?? s?.phoneNumber ?? s?.mobilePhone ?? null,
-        s?.role ?? s?.roleName ?? s?.position ?? null,
-        joinValues(s?.locationIds ?? s?.locations ?? []),
-        s?.archived != null ? !!s.archived : archivedIds.has(Number(s?.id)),
+
+    const rows = Object.values(byId).map((s: any): Cell[] => {
+        const id = Number(s?.id);
+        return [
+            s?.id ?? null,
+            s?.firstName ?? null,
+            s?.lastName ?? null,
+            personName(s) ?? `Staff #${s?.id ?? '?'}`,
+            s?.email ?? s?.emailAddress ?? null,
+            s?.phone ?? s?.phoneNumber ?? s?.mobilePhone ?? null,
+            s?.role ?? s?.roleName ?? s?.position ?? null,
+            joinValues(s?.locationIds ?? s?.locations ?? []),
+            s?.archived != null ? !!s.archived : archivedIds.has(id),
+            'profile',
+        ];
+    });
+
+    const knownIds = new Set<number>([
+        ...Object.keys(byId).map(Number),
+        ...activeIds,
+        ...archivedIds,
     ]);
+
+    // Names recovered from sale details.
+    const recovered = new Map<number, string>();
+    for (const rec of salesDetails) {
+        const assoc: Record<string, string> = rec?.saleData?.associatedStaffNamesById ?? {};
+        for (const [id, name] of Object.entries(assoc)) {
+            if (name) recovered.set(Number(id), name);
+        }
+    }
+    // And from appointment parts (these rows also carry the staff id itself).
+    for (const a of appts) {
+        for (const p of a?.appointmentParts ?? []) {
+            if (p?.staffId != null && p?.staffFullName) recovered.set(Number(p.staffId), String(p.staffFullName));
+            if (p?.additionalStaffId != null && p?.additionalStaffFullName) recovered.set(Number(p.additionalStaffId), String(p.additionalStaffFullName));
+        }
+        for (const [i, id] of (a?._fetchedViaStaffIds ?? []).entries()) {
+            const nm = (a?._fetchedViaStaffNames ?? [])[i];
+            if (id != null && nm) recovered.set(Number(id), String(nm));
+        }
+    }
+
+    for (const [id, name] of recovered) {
+        if (knownIds.has(id)) continue;
+        const parts = name.split(' ').filter((x) => x !== '');
+        rows.push([
+            id,
+            parts[0] ?? null,
+            parts.length > 1 ? parts.slice(1).join(' ') : null,
+            name,
+            null,
+            null,
+            null,
+            null,
+            true,
+            'history',
+        ]);
+    }
+
+    // Archived IDs with no name anywhere: keep them visible (as the bash script did).
+    for (const id of archivedIds) {
+        if (knownIds.has(id) || recovered.has(id)) continue;
+        rows.push([id, null, null, `Staff #${id}`, null, null, null, null, true, 'id only']);
+    }
+
     rows.sort((a, b) => Number(a[0]) - Number(b[0]));
     sheet.rows = rows;
     return sheet;
@@ -173,7 +261,7 @@ export function appointmentsSheet(appts: any[], staffById: Record<string, any>, 
         name: 'Appointments',
         headers: [
             'appointment_id', 'start_at_local', 'end_at_local', 'duration_mins', 'workflow_status',
-            'sale_id', 'location_id', 'appointment_group_id', 'total_price', 'part_count',
+            'sale_id', 'location_id', 'location_name', 'appointment_group_id', 'total_price', 'part_count',
             'service_ids', 'service_names', 'staff_ids', 'staff_names', 'additional_staff_ids', 'additional_staff_names',
             'resource_ids', 'client_id', 'client_name', 'client_first_name', 'client_last_name',
             'client_email', 'client_phone', 'client_normalized_phone', 'client_source', 'client_notes',
@@ -208,6 +296,7 @@ export function appointmentsSheet(appts: any[], staffById: Record<string, any>, 
             a.workflowStatus ?? null,
             a.saleId ?? null,
             a.locationId ?? null,
+            a.locationName ?? a.location?.name ?? null,
             a.appointmentGroupId ?? null,
             a.totalPrice ?? null,
             parts.length,

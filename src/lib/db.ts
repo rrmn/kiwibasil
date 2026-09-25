@@ -209,6 +209,34 @@ export function mergeAppointment(oldRec: any, inc: any): any {
     return merged;
 }
 
+/** Normalizes a backup/legacy record for storage: ensures _id and provenance arrays. */
+export function normalizeAppointmentForStorage(raw: any): any | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = raw._appointmentId ?? raw.id ?? raw._id;
+    if (id == null) return null;
+    const rec = { ...raw };
+    rec._id = String(id);
+    rec._appointmentId = raw._appointmentId ?? (Number.isFinite(Number(id)) ? Number(id) : id);
+    rec._apiSources = Array.isArray(rec._apiSources) ? rec._apiSources : [];
+    rec._fetchedViaStaffIds = Array.isArray(rec._fetchedViaStaffIds)
+        ? rec._fetchedViaStaffIds
+        : rec._fetchedViaStaffId != null ? [rec._fetchedViaStaffId] : [];
+    rec._fetchedViaStaffNames = Array.isArray(rec._fetchedViaStaffNames)
+        ? rec._fetchedViaStaffNames
+        : rec._fetchedViaStaffName != null ? [rec._fetchedViaStaffName] : [];
+    rec._fetchStartDates = Array.isArray(rec._fetchStartDates)
+        ? rec._fetchStartDates
+        : rec._fetchStartDate != null ? [rec._fetchStartDate] : [];
+    rec._fetchEndDatesInclusive = Array.isArray(rec._fetchEndDatesInclusive)
+        ? rec._fetchEndDatesInclusive
+        : rec._fetchEndDateInclusive != null ? [rec._fetchEndDateInclusive] : [];
+    delete rec._fetchedViaStaffId;
+    delete rec._fetchedViaStaffName;
+    delete rec._fetchStartDate;
+    delete rec._fetchEndDateInclusive;
+    return rec;
+}
+
 export async function putAppointmentsMerged(recs: any[]): Promise<void> {
     if (recs.length === 0) return;
     const db = await openDb();
