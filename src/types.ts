@@ -19,17 +19,17 @@ export interface Settings {
     saleFrom: string;             // YYYY-MM-DD
     locationIds: number[];
     forwardMonths: number;        // how far past today the appointment calendar is scanned
-    preferredWindowDays: number;  // starting appointment window size (bash: 366)
-    salesWindowDays: number;      // sales index window (bash: 30)
-    keepWindowsLog: boolean;      // keep raw appointment window responses
+    preferredWindowDays: number;  // starting appointment window size (internal, 366)
+    salesWindowDays: number;      // sales index window (internal, 30)
+    keepWindowsLog: boolean;      // debug: keep raw appointment window responses
     transport: TransportMode;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-    appointmentFrom: '2020-01-01',
-    saleFrom: '2020-01-01',
+    appointmentFrom: '2017-01-01',
+    saleFrom: '2017-01-01',
     locationIds: [1],
-    forwardMonths: 6,
+    forwardMonths: 1,
     preferredWindowDays: 366,
     salesWindowDays: 30,
     keepWindowsLog: false,
@@ -68,6 +68,10 @@ export interface SyncJob {
     failedSaleIds: number[];
     failedWindows: string[];
     stats: { windows: number; appointmentObjects: number; salesFetched: number };
+
+    // bookkeeping for the auto-export that follows each successful run
+    startedAtEpoch?: number;
+    endedAtEpoch?: number;
 }
 
 export interface LogEntry {

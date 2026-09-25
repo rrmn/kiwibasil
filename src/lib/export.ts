@@ -23,7 +23,7 @@ export interface SheetMeta {
 export const EXCEL_SHEETS: SheetMeta[] = [
     {
         id: 'sales-report', sheetName: 'Sales Report', csvFile: 'mangomint-processed.csv',
-        description: 'One row per sale — services, retail, tips, refunds and status, linked to appointments.',
+        description: 'One row per sale: services, retail, tips, refunds and status, linked to appointments.',
         defaultSelected: true,
     },
     {
@@ -33,8 +33,13 @@ export const EXCEL_SHEETS: SheetMeta[] = [
     },
     {
         id: 'tips', sheetName: 'Tips', csvFile: 'mangomint-gratuities.csv',
-        description: 'Tip per staff member per sale — ready for payroll.',
+        description: 'Tip per staff member per sale, ready for payroll.',
         defaultSelected: true,
+    },
+    {
+        id: 'refunds', sheetName: 'Refunds', csvFile: 'mangomint-refunds.csv',
+        description: 'Every refund with date, amount, reason and refunded items.',
+        defaultSelected: false,
     },
     {
         id: 'sale-items', sheetName: 'Sale Items', csvFile: 'mangomint-sale-lines.csv',
@@ -48,17 +53,12 @@ export const EXCEL_SHEETS: SheetMeta[] = [
     },
     {
         id: 'payments', sheetName: 'Payments', csvFile: 'mangomint-payments.csv',
-        description: 'How each sale was paid — card, cash, deposits, failures.',
+        description: 'How each sale was paid: card, cash, deposits, failures.',
         defaultSelected: false,
     },
     {
         id: 'transactions', sheetName: 'Transactions', csvFile: 'mangomint-transactions.csv',
         description: 'Raw money movements including refund links (for bookkeepers).',
-        defaultSelected: false,
-    },
-    {
-        id: 'refunds', sheetName: 'Refunds', csvFile: 'mangomint-refunds.csv',
-        description: 'Refund records (raw JSON detail).',
         defaultSelected: false,
     },
 ];
@@ -73,27 +73,18 @@ const FRIENDLY_HEADERS: Record<string, string[]> = {
 };
 
 // ---------------------------------------------------------------------------
-// Raw file catalog (advanced / developer parity with the bash scripts)
+// Raw backup files (the actual database; everything else is regenerable)
 // ---------------------------------------------------------------------------
 
-export const EXPORT_FILES = [
+export const RAW_FILES = [
     'mangomint-staff.json',
-    'mangomint-appointments.csv',
-    'mangomint-appointment-parts.csv',
     'mangomint-appointments.details.jsonl',
-    'mangomint-sales.csv',
-    'mangomint-sale-lines.csv',
-    'mangomint-transactions.csv',
-    'mangomint-payments.csv',
-    'mangomint-gratuities.csv',
-    'mangomint-refunds.csv',
     'mangomint-sale-details.jsonl',
-    'mangomint-processed.csv',
 ] as const;
 
 export const WINDOWS_FILE = 'mangomint-appointments.windows.jsonl';
 
-export type ExportFileName = (typeof EXPORT_FILES)[number] | typeof WINDOWS_FILE;
+export type ExportFileName = (typeof RAW_FILES)[number] | typeof WINDOWS_FILE;
 
 // ---------------------------------------------------------------------------
 // Data loading + sheet builders
@@ -122,11 +113,11 @@ function buildSheet(id: string, ctx: ExportContext): Sheet {
         case 'sales-report': return processedSheet(ctx.sales, ctx.appts);
         case 'appointments': return appointmentsSheet(ctx.appts, ctx.staffById);
         case 'tips': return gratuitiesSheet(ctx.sales);
+        case 'refunds': return refundsSheet(ctx.sales);
         case 'sale-items': return saleLinesSheet(ctx.sales);
         case 'appointment-services': return appointmentPartsSheet(ctx.appts, ctx.staffById);
         case 'payments': return paymentsSheet(ctx.sales);
         case 'transactions': return transactionsSheet(ctx.sales);
-        case 'refunds': return refundsSheet(ctx.sales);
         default: throw new Error(`Unknown sheet: ${id}`);
     }
 }
@@ -140,7 +131,7 @@ const jsonl = (rows: any[], strip: boolean): string =>
     rows.map((r) => JSON.stringify(strip ? stripInternalId(r) : r)).join('\n') + (rows.length ? '\n' : '');
 
 // ---------------------------------------------------------------------------
-// Single raw files (advanced exports — same names/content as the bash scripts)
+// Single raw files (backup copies of the local database)
 // ---------------------------------------------------------------------------
 
 export async function buildFile(name: ExportFileName, ctx?: ExportContext): Promise<string> {
@@ -148,28 +139,10 @@ export async function buildFile(name: ExportFileName, ctx?: ExportContext): Prom
     switch (name) {
         case 'mangomint-staff.json':
             return c.staff ? JSON.stringify(c.staff, null, 2) + '\n' : '{}\n';
-        case 'mangomint-appointments.csv':
-            return sheetToCsv(appointmentsSheet(c.appts, c.staffById));
-        case 'mangomint-appointment-parts.csv':
-            return sheetToCsv(appointmentPartsSheet(c.appts, c.staffById));
         case 'mangomint-appointments.details.jsonl':
             return jsonl(c.appts, true);
-        case 'mangomint-sales.csv':
-            return sheetToCsv(salesSheet(c.sales));
-        case 'mangomint-sale-lines.csv':
-            return sheetToCsv(saleLinesSheet(c.sales));
-        case 'mangomint-transactions.csv':
-            return sheetToCsv(transactionsSheet(c.sales));
-        case 'mangomint-payments.csv':
-            return sheetToCsv(paymentsSheet(c.sales));
-        case 'mangomint-gratuities.csv':
-            return sheetToCsv(gratuitiesSheet(c.sales));
-        case 'mangomint-refunds.csv':
-            return sheetToCsv(refundsSheet(c.sales));
         case 'mangomint-sale-details.jsonl':
             return jsonl(c.sales, true);
-        case 'mangomint-processed.csv':
-            return sheetToCsv(processedSheet(c.sales, c.appts));
         case WINDOWS_FILE:
             return jsonl(c.windows, false);
         default:
@@ -221,7 +194,7 @@ export async function downloadExcel(selectedIds: string[], onProgress?: (msg: st
 
     const readme: Sheet = {
         name: 'READ ME',
-        headers: ['KiwiBasil — MangoMint export', ''],
+        headers: ['KiwiBasil: MangoMint export', ''],
         rows: [
             ['Generated', new Date().toLocaleString()],
             ['MangoMint account', session ? String(session.cid) : 'unknown'],
@@ -241,18 +214,18 @@ export async function downloadExcel(selectedIds: string[], onProgress?: (msg: st
     downloadBlob(
         new Blob([xlsx.buffer as ArrayBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
         `KiwiBasil-MangoMint-${stamp()}.xlsx`,
-        true,
+        false,
     );
-    onProgress?.('Done — check your downloads.');
+    onProgress?.('Done. Check your downloads.');
 }
 
-/** Advanced: everything as raw CSV/JSON files in one ZIP (plus the full Excel workbook). */
+/** Advanced: backup of the local database plus the full Excel workbook. */
 export async function downloadZip(onProgress?: (msg: string) => void): Promise<void> {
     const ctx = await loadContext();
     const enc = new TextEncoder();
     const entries: ZipEntry[] = [];
 
-    const names: ExportFileName[] = [...EXPORT_FILES];
+    const names: ExportFileName[] = [...RAW_FILES];
     if (ctx.windows.length > 0) names.push(WINDOWS_FILE);
 
     for (const name of names) {
@@ -264,7 +237,7 @@ export async function downloadZip(onProgress?: (msg: string) => void): Promise<v
     const sheets: Sheet[] = [
         {
             name: 'READ ME',
-            headers: ['KiwiBasil — MangoMint export', ''],
+            headers: ['KiwiBasil: MangoMint export', ''],
             rows: [
                 ['Generated', new Date().toLocaleString()],
                 ['Sales in this file', ctx.sales.length],

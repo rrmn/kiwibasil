@@ -38,7 +38,7 @@ async function refresh(): Promise<void> {
     if (!connected) {
         dot.className = 'h-2.5 w-2.5 rounded-full bg-red-400';
         dot.title = 'Not logged in';
-        $('popup-status').textContent = 'Not logged in — open app.mangomint.com';
+        $('popup-status').textContent = 'Not logged in, open app.mangomint.com';
     } else {
         dot.className = 'h-2.5 w-2.5 rounded-full bg-brand-500';
         dot.title = `Account ${state.session!.cid}`;
@@ -55,12 +55,12 @@ async function refresh(): Promise<void> {
         wrap.classList.remove('hidden');
         bar.style.width = `${overallPercent(job)}%`;
         let text = 'Working…';
-        if (job.phase === 'appointments') text = `Appointments · person ${Math.min(job.staffIndex + 1, job.staffIds.length)} of ${job.staffIds.length}`;
-        else if (job.phase === 'sales-index') text = `Finding sales · ${job.saleIds.length} found`;
-        else if (job.phase === 'sales-details') text = `Sale details · ${job.detailIndex} of ${job.detailIds.length}`;
+        if (job.phase === 'appointments') text = `Appointments, person ${Math.min(job.staffIndex + 1, job.staffIds.length)} of ${job.staffIds.length}`;
+        else if (job.phase === 'sales-index') text = `Finding sales, ${job.saleIds.length} found`;
+        else if (job.phase === 'sales-details') text = `Sale details, ${job.detailIndex} of ${job.detailIds.length}`;
         else if (job.phase === 'staff') text = 'Reading team list…';
-        if (job.status === 'paused') text = `Paused — ${text}`;
-        if (job.status === 'error') text = job.authBlocked ? 'Login expired — log in again, then continue' : (job.error ?? 'Error');
+        if (job.status === 'paused') text = `Paused, ${text.toLowerCase()}`;
+        if (job.status === 'error') text = job.authBlocked ? 'Login expired, log in again, then continue' : (job.error ?? 'Error');
         jobEl.textContent = text;
     } else {
         wrap.classList.add('hidden');

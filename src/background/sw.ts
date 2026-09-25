@@ -1,6 +1,6 @@
 import { getSession, sessionExpiryDays } from '../lib/auth.js';
 import { registerHeaderCapture } from '../lib/headers.js';
-import { getSettings, saveSettings, getJob, count, getLearnedHeaders, clearAllData } from '../lib/db.js';
+import { getSettings, saveSettings, getJob, getMeta, setMeta, count, getLearnedHeaders, clearAllData } from '../lib/db.js';
 import { getLogs, clearLogs, log } from '../lib/log.js';
 import { apiJson, hasMangomintTab } from '../lib/api.js';
 import * as jobs from './jobs.js';
@@ -25,6 +25,28 @@ chrome.runtime.onStartup.addListener(resumeSafely);
 chrome.runtime.onInstalled.addListener(resumeSafely);
 // If the SW was killed mid-job, resume immediately on next wake.
 resumeSafely();
+
+/** First-run defaults: last 90 days of history, 30 days ahead. */
+async function applyDefaultSettings(): Promise<void> {
+    if (await getMeta('defaultsApplied')) return;
+    const now = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    const today = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+    const from = new Date(now.getTime() - 89 * 86400000);
+    const fromISO = `${from.getFullYear()}-${p(from.getMonth() + 1)}-${p(from.getDate())}`;
+    const current = await getSettings();
+    await saveSettings({
+        ...current,
+        appointmentFrom: fromISO,
+        saleFrom: fromISO,
+        forwardMonths: 1,
+        preferredWindowDays: 366,
+        salesWindowDays: 30,
+        keepWindowsLog: false,
+        transport: 'auto',
+    });
+    await setMeta('defaultsApplied', { at: today });
+}
 
 function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
     return Promise.race([p, new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
@@ -55,12 +77,25 @@ async function getState(): Promise<StateSnapshot> {
     };
 }
 
+const MIN_DATE = '2017-01-01';
+
+function clampDate(d: string, field: string): string {
+    if (d < MIN_DATE) throw new Error(`${field} cannot be before 2017 (MangoMint launched in 2017).`);
+    return d;
+}
+
 function validateSettings(s: Partial<Settings>): Settings {
     const dateRe = /^\d{4}-\d{2}-\d{2}$/;
-    if (s.appointmentFrom !== undefined && !dateRe.test(s.appointmentFrom)) throw new Error('appointmentFrom must be YYYY-MM-DD');
-    if (s.saleFrom !== undefined && !dateRe.test(s.saleFrom)) throw new Error('saleFrom must be YYYY-MM-DD');
-    if (s.forwardMonths !== undefined && (!Number.isInteger(s.forwardMonths) || s.forwardMonths < 0 || s.forwardMonths > 24)) {
-        throw new Error('forwardMonths must be an integer 0..24');
+    if (s.appointmentFrom !== undefined) {
+        if (!dateRe.test(s.appointmentFrom)) throw new Error('appointmentFrom must be YYYY-MM-DD');
+        s.appointmentFrom = clampDate(s.appointmentFrom, 'History from');
+    }
+    if (s.saleFrom !== undefined) {
+        if (!dateRe.test(s.saleFrom)) throw new Error('saleFrom must be YYYY-MM-DD');
+        s.saleFrom = clampDate(s.saleFrom, 'History from');
+    }
+    if (s.forwardMonths !== undefined && (!Number.isInteger(s.forwardMonths) || s.forwardMonths < 0 || s.forwardMonths > 12)) {
+        throw new Error('forwardMonths must be an integer 0..12');
     }
     if (s.preferredWindowDays !== undefined && (!Number.isInteger(s.preferredWindowDays) || s.preferredWindowDays < 1 || s.preferredWindowDays > 366)) {
         throw new Error('preferredWindowDays must be an integer 1..366');
@@ -100,11 +135,11 @@ async function handleMessage(msg: any): Promise<any> {
             const current = await getSettings();
             const merged = { ...current, ...validateSettings(msg.settings ?? {}) };
             await saveSettings(merged);
-            await log('info', 'Settings saved.');
             return { ok: true, settings: merged };
         }
 
         case 'start-sync':
+            await applyDefaultSettings();
             await jobs.startSync({ appointments: !!msg.steps?.appointments, sales: !!msg.steps?.sales });
             return { ok: true };
 
@@ -122,7 +157,7 @@ async function handleMessage(msg: any): Promise<any> {
 
         case 'clear-data':
             await clearAllData();
-            await log('info', 'All stored data cleared.');
+            await log('info', 'Stored data cleared.');
             return { ok: true };
 
         case 'test-connection': {
@@ -141,7 +176,12 @@ async function handleMessage(msg: any): Promise<any> {
     }
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    // Relays between the job engine and any open dashboard.
+    if (msg?.type === 'auto-export' || msg?.type === 'kick') {
+        try { sendResponse({ ok: true }); } catch { /* ignore */ }
+        return false;
+    }
     handleMessage(msg)
         .then((resp) => {
             try { sendResponse(resp); } catch { /* port closed */ }

@@ -1,13 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>KiwiBasil — MangoMint Export</title>
+  <title>KiwiBasil: MangoMint Export</title>
   <link rel="stylesheet" href="../styles.css" />
 </head>
-
 <body class="min-h-screen bg-[#FAFAFA] font-sans text-slate-800 antialiased">
 
   <div class="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
@@ -21,7 +19,7 @@
         <span class="text-2xl leading-none">🥝🌿</span>
         <div>
           <div class="bg-gradient-to-r from-lime-500 to-emerald-500 bg-clip-text text-lg font-black tracking-wide text-transparent">KiwiBasil</div>
-          <div class="-mt-0.5 text-[11px] text-slate-500">MangoMint → Excel</div>
+          <div class="-mt-0.5 text-[11px] text-slate-500">MangoMint to Excel</div>
         </div>
       </div>
       <span id="session-badge" class="pill bg-slate-100 text-slate-500">Checking…</span>
@@ -36,7 +34,7 @@
         <div id="step1-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-base font-bold text-slate-400">1</div>
         <div class="min-w-0 flex-1">
           <h2 class="text-lg font-semibold text-slate-900">Connect to MangoMint</h2>
-          <p id="connect-sub" class="text-sm text-slate-500">Checking your session…</p>
+          <p id="connect-sub" class="text-sm text-slate-500">Checking your login…</p>
         </div>
       </div>
 
@@ -45,17 +43,16 @@
           <div class="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-500 text-white">✓</div>
           <div class="min-w-0">
             <div id="connect-account" class="text-sm font-semibold text-slate-900">Connected</div>
-            <div id="connect-expiry" class="text-xs text-slate-500"></div>
           </div>
         </div>
       </div>
 
       <div id="connect-needed" class="mt-5 hidden">
         <p id="connect-needed-text" class="mb-4 text-sm text-slate-500">
-          KiwiBasil uses your normal MangoMint login — no passwords, no API keys. Log in once and this page will detect it automatically.
+          KiwiBasil uses your normal MangoMint login. No passwords, no API keys. Log in once and this page will detect it automatically.
         </p>
         <a href="https://app.mangomint.com" target="_blank" rel="noreferrer" class="btn-primary w-full sm:w-auto">
-          Open MangoMint &amp; log in →
+          Open MangoMint and log in →
         </a>
       </div>
     </section>
@@ -66,7 +63,7 @@
         <div id="step2-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-base font-bold text-slate-400">2</div>
         <div class="min-w-0 flex-1">
           <h2 class="text-lg font-semibold text-slate-900">Get your data</h2>
-          <p id="sync-sub" class="text-sm text-slate-500">A complete copy of your appointments and sales, saved safely on this computer.</p>
+          <p class="text-sm text-slate-500">A complete copy of your appointments and sales, saved on this computer.</p>
         </div>
       </div>
 
@@ -78,7 +75,7 @@
           <button id="btn-sync-sales" class="font-medium text-slate-400 underline decoration-dotted hover:text-brand-600">sales only</button>
         </div>
         <p id="tab-hint" class="mt-4 hidden rounded-xl bg-amber-50 p-3 text-xs text-amber-700">
-          Tip: keep your MangoMint tab open while syncing — it makes the connection more reliable.
+          Tip: keep your MangoMint tab open while syncing, it makes the connection more reliable.
         </p>
       </div>
 
@@ -92,8 +89,9 @@
           <div id="sync-bar" class="h-full rounded-full bg-gradient-to-r from-lime-400 to-brand-500 transition-all duration-500" style="width: 0%"></div>
         </div>
         <div id="sync-detail" class="mt-2 text-xs text-slate-500">—</div>
+        <div id="sync-eta" class="mt-1 text-xs text-slate-400"></div>
         <div class="mt-4 flex items-center justify-between gap-3">
-          <p class="text-xs text-slate-400">You can close this tab — the sync continues in the background.</p>
+          <p class="text-xs text-slate-400">You can close this tab, the sync continues in the background.</p>
           <button id="btn-pause" class="btn-secondary flex-shrink-0">Pause</button>
         </div>
       </div>
@@ -148,7 +146,7 @@
         <div id="step3-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-base font-bold text-slate-400">3</div>
         <div class="min-w-0 flex-1">
           <h2 class="text-lg font-semibold text-slate-900">Your Excel workbook</h2>
-          <p id="download-sub" class="text-sm text-slate-500">One file, one tab per report. Numbers are real numbers — ready to sum, filter and chart.</p>
+          <p class="text-sm text-slate-500">One file, one tab per report. Numbers are real numbers, ready to sum, filter and chart. It downloads automatically when a sync finishes.</p>
         </div>
       </div>
 
@@ -159,10 +157,11 @@
 
       <details class="group mt-6 rounded-2xl border border-slate-200 bg-slate-50/60">
         <summary class="cursor-pointer list-none p-4 text-sm font-semibold text-slate-600 hover:text-brand-700 [&::-webkit-details-marker]:hidden">
-          Advanced: raw files (CSV / JSON) <span class="float-right transition-transform group-open:rotate-45">+</span>
+          Advanced: backup files <span class="float-right transition-transform group-open:rotate-45">+</span>
         </summary>
         <div class="border-t border-slate-200 p-4">
-          <button id="btn-export-zip" class="btn-secondary mb-3 w-full">Download everything as ZIP</button>
+          <p class="mb-3 text-xs text-slate-500">Backup copies of the local database. You normally do not need these.</p>
+          <button id="btn-export-zip" class="btn-secondary mb-3 w-full">Download backup (ZIP)</button>
           <div id="export-buttons" class="grid gap-1.5 sm:grid-cols-2"></div>
         </div>
       </details>
@@ -177,48 +176,37 @@
         <div class="mb-4 flex flex-wrap gap-2">
           <button id="preset-90" class="btn-secondary text-xs">Last 90 days</button>
           <button id="preset-year" class="btn-secondary text-xs">Last 12 months</button>
-          <button id="preset-all" class="btn-secondary text-xs">Everything (since 2020)</button>
+          <button id="preset-all" class="btn-secondary text-xs">Everything since 2017</button>
         </div>
         <div class="grid gap-4 sm:grid-cols-2">
-          <label class="block text-xs font-semibold text-slate-500">Appointments from
-            <input type="date" id="set-appt-from" class="input mt-1.5" />
+          <label class="block text-xs font-semibold text-slate-500">Appointments: history from
+            <input type="date" id="set-appt-from" min="2017-01-01" class="input mt-1.5" />
           </label>
-          <label class="block text-xs font-semibold text-slate-500">Sales from
-            <input type="date" id="set-sale-from" class="input mt-1.5" />
+          <label class="block text-xs font-semibold text-slate-500">Sales: history from
+            <input type="date" id="set-sale-from" min="2017-01-01" class="input mt-1.5" />
           </label>
-          <label class="block text-xs font-semibold text-slate-500">Location IDs (comma-separated)
+          <label class="block text-xs font-semibold text-slate-500">How far ahead to look (months)
+            <input type="number" id="set-forward-months" min="0" max="12" class="input mt-1.5" />
+          </label>
+          <label class="block text-xs font-semibold text-slate-500">Location IDs (usually just 1)
             <input type="text" id="set-locations" class="input mt-1.5" placeholder="1" />
-          </label>
-          <label class="block text-xs font-semibold text-slate-500">Look ahead (months)
-            <input type="number" id="set-forward-months" min="0" max="24" class="input mt-1.5" />
-          </label>
-          <label class="block text-xs font-semibold text-slate-500">Appointment window (days)
-            <input type="number" id="set-window-days" min="1" max="366" class="input mt-1.5" />
-          </label>
-          <label class="block text-xs font-semibold text-slate-500">Sales window (days)
-            <input type="number" id="set-sales-window-days" min="1" max="62" class="input mt-1.5" />
           </label>
           <label class="flex items-center gap-2 text-xs font-semibold text-slate-500 sm:col-span-2">
             <input type="checkbox" id="set-keep-windows" class="h-4 w-4 accent-brand-500" />
-            Keep raw appointment windows (debug log)
-          </label>
-          <label class="block text-xs font-semibold text-slate-500">Request transport
-            <select id="set-transport" class="input mt-1.5">
-              <option value="auto">Auto (recommended)</option>
-              <option value="tab">Via MangoMint tab only</option>
-              <option value="sw">Service worker only</option>
-            </select>
+            Debug: save raw server responses (only if support asks)
           </label>
         </div>
+        <p class="mt-3 text-[11px] text-slate-400">
+          Shorter history syncs faster, but older appointments and sales will not be updated.
+        </p>
         <div class="mt-4 flex items-center gap-3">
           <button id="btn-save-settings" class="btn-primary">Save settings</button>
           <span id="settings-saved" class="text-xs text-slate-400"></span>
         </div>
-        <p id="learned-info" class="mt-3 text-[11px] text-slate-400"></p>
 
         <div class="mt-6 border-t border-slate-100 pt-5">
           <button id="btn-clear-data" class="btn-danger">Delete all stored data</button>
-          <p class="mt-2 text-[11px] text-slate-400">Removes the local copy of your appointments and sales from this browser.</p>
+          <p class="mt-2 text-[11px] text-slate-400">Removes the local copy of your appointments and sales from this browser. You can sync again afterwards.</p>
         </div>
       </div>
     </details>
@@ -226,7 +214,7 @@
     <!-- LOG -->
     <details class="card group">
       <summary class="cursor-pointer list-none text-sm font-semibold text-slate-600 hover:text-brand-700 [&::-webkit-details-marker]:hidden">
-        Technical log <span class="float-right transition-transform group-open:rotate-45">+</span>
+        Activity log <span class="float-right transition-transform group-open:rotate-45">+</span>
       </summary>
       <div class="mt-4 border-t border-slate-100 pt-4">
         <div class="mb-2 text-right"><button id="btn-clear-logs" class="btn-ghost">Clear log</button></div>
@@ -241,5 +229,4 @@
 
   <script type="module" src="dashboard.js"></script>
 </body>
-
 </html>

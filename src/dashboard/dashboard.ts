@@ -1,6 +1,6 @@
 import type { LogEntry, StateSnapshot, SyncJob } from '../types.js';
 import {
-    EXCEL_SHEETS, EXPORT_FILES, WINDOWS_FILE,
+    EXCEL_SHEETS, RAW_FILES, WINDOWS_FILE,
     downloadSingleFile, downloadZip, downloadExcel, type ExportFileName,
 } from '../lib/export.js';
 
@@ -32,6 +32,15 @@ function fmtWindow(label: string | undefined): string {
     if (!label) return '';
     const parts = label.split(' → ');
     return parts.length === 2 ? `${fmtDate(parts[0])} → ${fmtDate(parts[1])}` : label;
+}
+
+function fmtDuration(ms: number): string {
+    const s = Math.max(1, Math.round(ms / 1000));
+    if (s < 60) return `${s} sec`;
+    const m = Math.round(s / 60);
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    return `${h} h ${m % 60} min`;
 }
 
 // ---------------------------------------------------------------------------
@@ -69,10 +78,7 @@ function renderConnect(state: StateSnapshot): void {
     if (connected && state.session) {
         hide('connect-needed');
         show('connect-ok');
-        $('connect-account').textContent = `Connected to MangoMint — account ${state.session.cid}`;
-        const d = state.session.expiresInDays;
-        $('connect-expiry').textContent =
-            d <= 7 ? `Session expires in ${d} day${d === 1 ? '' : 's'} — you may need to log in again soon.` : `Session valid for ${d} more days.`;
+        $('connect-account').textContent = `Connected to MangoMint, account ${state.session.cid}`;
         $('connect-sub').textContent = 'You are logged in. Nothing else to do here.';
         badge.textContent = 'Connected';
         badge.className = 'pill bg-brand-100 text-brand-700';
@@ -81,8 +87,8 @@ function renderConnect(state: StateSnapshot): void {
         show('connect-needed');
         hide('connect-ok');
         $('connect-needed-text').textContent = state.session?.expired
-            ? 'Your MangoMint session expired. Log in again — this page will detect it automatically.'
-            : 'KiwiBasil uses your normal MangoMint login — no passwords, no API keys. Log in once and this page will detect it automatically.';
+            ? 'Your MangoMint login expired. Log in again, this page will detect it automatically.'
+            : 'KiwiBasil uses your normal MangoMint login. No passwords, no API keys. Log in once and this page will detect it automatically.';
         $('connect-sub').textContent = 'Log in with your MangoMint account to continue.';
         badge.textContent = 'Not connected';
         badge.className = 'pill bg-red-100 text-red-700';
@@ -114,26 +120,34 @@ function renderSync(state: StateSnapshot): void {
 
         let title = 'Working…';
         let detail = '';
+        let eta = '';
         if (job.phase === 'staff') {
             title = 'Reading your team list…';
         } else if (job.phase === 'appointments') {
             title = 'Collecting appointments';
-            const who = job.currentStaffName ? `${job.currentStaffName} · ` : '';
+            const who = job.currentStaffName ? `${job.currentStaffName}, ` : '';
             detail = `${who}person ${Math.min(job.staffIndex + 1, job.staffIds.length)} of ${job.staffIds.length}` +
-                (job.currentWindowLabel ? ` · ${fmtWindow(job.currentWindowLabel)}` : '');
+                (job.currentWindowLabel ? `, ${fmtWindow(job.currentWindowLabel)}` : '');
         } else if (job.phase === 'sales-index') {
             title = 'Finding your sales…';
-            detail = `${job.saleIds.length} found so far${job.currentWindowLabel ? ` · ${fmtWindow(job.currentWindowLabel)}` : ''}`;
+            detail = `${job.saleIds.length} found so far`;
         } else if (job.phase === 'sales-details') {
             title = 'Loading sale details';
             detail = `${job.detailIndex} of ${job.detailIds.length}`;
+            const t0 = job.startedAtEpoch ?? Date.parse(job.startedAt);
+            const elapsed = Date.now() - t0;
+            if (job.detailIndex > 40 && elapsed > 15000) {
+                const remaining = (elapsed / job.detailIndex) * (job.detailIds.length - job.detailIndex);
+                eta = `About ${fmtDuration(remaining)} left`;
+            }
         }
         $('sync-title').textContent = title;
         $('sync-detail').textContent = detail;
+        $('sync-eta').textContent = eta;
     } else if (job.status === 'paused') {
         showOnly('sync-paused');
         setCircle('step2-circle', 'on');
-        $('sync-paused-detail').textContent = `${overallPercent(job)}% done — continue whenever you are ready.`;
+        $('sync-paused-detail').textContent = `${overallPercent(job)}% done. Continue whenever you are ready.`;
     } else if (job.status === 'error') {
         showOnly('sync-error');
         setCircle('step2-circle', 'on');
@@ -148,7 +162,7 @@ function renderSync(state: StateSnapshot): void {
         showOnly('sync-done');
         setCircle('step2-circle', 'done');
         $('sync-done-msg').textContent =
-            `${state.counts.appointments.toLocaleString()} appointments and ${state.counts.sales.toLocaleString()} sales are saved on this computer. Your Excel file is ready below.`;
+            `${state.counts.appointments.toLocaleString()} appointments and ${state.counts.sales.toLocaleString()} sales are saved on this computer.`;
     }
 
     // failures box (visible in any state)
@@ -158,7 +172,7 @@ function renderSync(state: StateSnapshot): void {
         show('sync-failures');
         $('sync-failures-msg').textContent =
             failedSales.length > 0
-                ? `${failedSales.length} sale${failedSales.length === 1 ? '' : 's'} couldn't be loaded.`
+                ? `${failedSales.length} sale${failedSales.length === 1 ? '' : 's'} could not be loaded.`
                 : 'One day of appointments failed to load.';
         $('sync-failures-list').textContent = [...failedWindows, ...failedSales.map(String)].join('\n');
         $('btn-retry-failed').classList.toggle('hidden', failedSales.length === 0);
@@ -202,8 +216,8 @@ function renderSheetList(state: StateSnapshot): void {
     list.innerHTML = '';
     for (const s of EXCEL_SHEETS) {
         const rowsSuffix =
-            s.id === 'sales-report' ? ` · ${state.counts.sales.toLocaleString()} rows`
-                : s.id === 'appointments' ? ` · ${state.counts.appointments.toLocaleString()} rows`
+            s.id === 'sales-report' ? `, ${state.counts.sales.toLocaleString()} rows`
+                : s.id === 'appointments' ? `, ${state.counts.appointments.toLocaleString()} rows`
                     : '';
         const label = document.createElement('label');
         label.className =
@@ -227,7 +241,7 @@ function renderSheetList(state: StateSnapshot): void {
 
 function buildRawFileButtons(): void {
     const container = $('export-buttons');
-    const names: ExportFileName[] = [...EXPORT_FILES, WINDOWS_FILE];
+    const names: ExportFileName[] = [...RAW_FILES, WINDOWS_FILE];
     for (const name of names) {
         const btn = document.createElement('button');
         btn.className =
@@ -257,10 +271,7 @@ function fillSettings(state: StateSnapshot): void {
     ($('set-sale-from') as HTMLInputElement).value = s.saleFrom;
     ($('set-locations') as HTMLInputElement).value = s.locationIds.join(', ');
     ($('set-forward-months') as HTMLInputElement).value = String(s.forwardMonths);
-    ($('set-window-days') as HTMLInputElement).value = String(s.preferredWindowDays);
-    ($('set-sales-window-days') as HTMLInputElement).value = String(s.salesWindowDays);
     ($('set-keep-windows') as HTMLInputElement).checked = s.keepWindowsLog;
-    ($('set-transport') as HTMLSelectElement).value = s.transport;
 }
 
 async function saveSettings(): Promise<void> {
@@ -273,10 +284,7 @@ async function saveSettings(): Promise<void> {
             saleFrom: ($('set-sale-from') as HTMLInputElement).value,
             locationIds,
             forwardMonths: Number(($('set-forward-months') as HTMLInputElement).value),
-            preferredWindowDays: Number(($('set-window-days') as HTMLInputElement).value),
-            salesWindowDays: Number(($('set-sales-window-days') as HTMLInputElement).value),
             keepWindowsLog: ($('set-keep-windows') as HTMLInputElement).checked,
-            transport: ($('set-transport') as HTMLSelectElement).value,
         },
     });
     $('settings-saved').textContent = resp?.ok ? 'Saved.' : `Error: ${resp?.error ?? 'unknown'}`;
@@ -308,6 +316,31 @@ function renderLogs(logs: LogEntry[]): void {
     view.scrollTop = view.scrollHeight;
 }
 
+// ---- auto-export ----------------------------------------------------------------
+
+let lastAutoExportedJob: string | null = null;
+
+async function maybeAutoExport(job: SyncJob | null): Promise<void> {
+    if (!job || job.status !== 'done' || !job.endedAtEpoch) return;
+    if (Date.now() - job.endedAtEpoch > 10 * 60 * 1000) return;
+    if (lastAutoExportedJob === job.id) return;
+    lastAutoExportedJob = job.id;
+    if (selection.length === 0) return;
+    $('export-status').textContent = 'Sync finished. Building your Excel file…';
+    try {
+        await downloadExcel(selection, (m) => { $('export-status').textContent = m; });
+    } catch (e: any) {
+        $('export-status').textContent = `Export failed: ${e?.message ?? e}`;
+    }
+}
+
+chrome.runtime.onMessage.addListener((msg: any) => {
+    if (msg?.type === 'auto-export') {
+        lastAutoExportedJob = null; // let the state poll confirm the finished job
+        void refresh();
+    }
+});
+
 // ---- polling ----------------------------------------------------------------------
 
 function render(state: StateSnapshot): void {
@@ -320,10 +353,7 @@ function render(state: StateSnapshot): void {
     setCircle('step3-circle', hasData ? 'on' : 'off');
     ($('btn-download-excel') as HTMLButtonElement).disabled = !hasData;
 
-    const l = state.learned;
-    $('learned-info').textContent = l?.capturedAt
-        ? `Connection details learned from the app on ${new Date(l.capturedAt).toLocaleString()}.`
-        : 'Tip: browse the MangoMint app once so KiwiBasil can learn the current API details.';
+    void maybeAutoExport(state.job);
 }
 
 let stateFailures = 0;
@@ -374,9 +404,9 @@ $('btn-clear-data').addEventListener('click', () => {
     }
 });
 
-$('preset-90').addEventListener('click', () => setFromDates(daysAgoISO(90)));
+$('preset-90').addEventListener('click', () => setFromDates(daysAgoISO(89)));
 $('preset-year').addEventListener('click', () => setFromDates(daysAgoISO(365)));
-$('preset-all').addEventListener('click', () => setFromDates('2020-01-01'));
+$('preset-all').addEventListener('click', () => setFromDates('2017-01-01'));
 
 let exporting = false;
 $('btn-download-excel').addEventListener('click', () => {
@@ -393,7 +423,7 @@ $('btn-download-excel').addEventListener('click', () => {
 });
 
 $('btn-export-zip').addEventListener('click', () => {
-    $('export-status').textContent = 'Starting ZIP…';
+    $('export-status').textContent = 'Starting backup…';
     void downloadZip((msg) => { $('export-status').textContent = msg; })
         .catch((e) => { $('export-status').textContent = `Failed: ${e?.message ?? e}`; });
 });

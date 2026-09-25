@@ -94,6 +94,12 @@ const positive = (v: number) => Math.abs(v);
 /** Money as a real number rounded to cents — Excel can sum these. */
 const moneyNum = (v: any): number => Math.round(num(v) * 100) / 100;
 
+const toNum = (v: any): number | null => {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isNaN(n) ? null : n;
+};
+
 // ---------------------------------------------------------------------------
 // Appointments
 // ---------------------------------------------------------------------------
@@ -336,7 +342,7 @@ export function saleLinesSheet(salesDetails: any[]): Sheet {
             'staff_name', 'additional_staff_id', 'additional_staff_name', 'name', 'service_id',
             'product_id', 'price', 'custom_price', 'quantity', 'discount_pct', 'tax_pct', 'offer_id',
             'offer_name', 'offer_discount_pct', 'offer_discount_amount', 'guest_client_full_name',
-            'package_credit', 'has_manual_price_override', 'raw_line_json',
+            'package_credit', 'has_manual_price_override',
         ],
         rows: [],
     };
@@ -372,7 +378,6 @@ export function saleLinesSheet(salesDetails: any[]): Sheet {
                 line.guestClientFullName ?? null,
                 line.packageCredit == null ? null : JSON.stringify(line.packageCredit),
                 line.hasManualPriceOverride ?? null,
-                JSON.stringify(line),
             ]);
         }
     }
@@ -387,7 +392,7 @@ export function transactionsSheet(salesDetails: any[]): Sheet {
             'amount', 'channel', 'processor', 'method', 'other_sub_method', 'transaction_method',
             'transaction_other_method', 'reference', 'refund_id', 'refunded_transaction_id',
             'refunded_transaction_sale_id', 'card_brand', 'card_last4', 'card_present', 'is_deposit',
-            'merchant_display_name', 'raw_transaction_json',
+            'merchant_display_name',
         ],
         rows: [],
     };
@@ -407,7 +412,7 @@ export function transactionsSheet(salesDetails: any[]): Sheet {
                 tx.salePaymentId ?? null,
                 tx.createdAt ?? null,
                 tx.transactionType ?? null,
-                tx.amount ?? null,
+                toNum(tx.amount),
                 tx.channel ?? null,
                 tx.processor ?? null,
                 tx.method ?? null,
@@ -423,7 +428,6 @@ export function transactionsSheet(salesDetails: any[]): Sheet {
                 payment.cardPresent ?? null,
                 payment.isDeposit ?? null,
                 payment.merchantDisplayName ?? null,
-                JSON.stringify(tx),
             ]);
         }
     }
@@ -438,7 +442,7 @@ export function paymentsSheet(salesDetails: any[]): Sheet {
             'amount', 'completed', 'voided_at', 'failed_at', 'failed_error', 'refunded_amount',
             'other_sub_method', 'card_present', 'card_brand', 'card_last4', 'card_exp_month',
             'card_exp_year', 'merchant_display_name', 'client_saved_card_id', 'tip_amount', 'is_deposit',
-            'is_zero_dollar_payment', 'mt_status', 'cp_flow_status', 'cash_drawer_name', 'raw_payment_json',
+            'is_zero_dollar_payment', 'mt_status', 'cp_flow_status', 'cash_drawer_name',
         ],
         rows: [],
     };
@@ -454,12 +458,12 @@ export function paymentsSheet(salesDetails: any[]): Sheet {
                 payment.salePaymentType ?? null,
                 payment.paymentMethod ?? null,
                 payment.paymentChannel ?? null,
-                payment.amount ?? null,
+                toNum(payment.amount),
                 payment.completed ?? null,
                 payment.voidedAt ?? null,
                 payment.failedAt ?? null,
                 payment.failedError ?? null,
-                payment.refundedAmount ?? null,
+                toNum(payment.refundedAmount),
                 payment.otherSubMethod ?? null,
                 payment.cardPresent ?? null,
                 payment.cardBrand ?? null,
@@ -468,13 +472,12 @@ export function paymentsSheet(salesDetails: any[]): Sheet {
                 payment.cardExpYear ?? null,
                 payment.merchantDisplayName ?? null,
                 payment.clientSavedCardId ?? null,
-                payment.tipAmount ?? null,
+                toNum(payment.tipAmount),
                 payment.isDeposit ?? null,
                 payment.isZeroDollarPayment ?? null,
                 payment.mtStatus ?? null,
                 payment.cpFlowStatus ?? null,
                 payment.cashDrawerName ?? null,
-                JSON.stringify(payment),
             ]);
         }
     }
@@ -498,24 +501,59 @@ export function gratuitiesSheet(salesDetails: any[]): Sheet {
                 tip.id ?? null,
                 tip.staffId ?? null,
                 tip.staffId == null ? null : assoc[String(tip.staffId)] ?? null,
-                tip.amount ?? null,
+                toNum(tip.amount),
             ]);
         }
     }
     return sheet;
 }
 
+/**
+ * Real refunds table: one row per refunded line item (one row per refund when
+ * no line items are present). No JSON blobs.
+ */
 export function refundsSheet(salesDetails: any[]): Sheet {
     const sheet: Sheet = {
         name: 'Refunds',
-        headers: ['sale_id', 'sale_date', 'refund_json'],
+        headers: [
+            'sale_id', 'sale_date', 'refund_id', 'refund_date', 'refunded_by', 'refund_method',
+            'refund_amount', 'reason', 'item_name', 'item_type', 'item_staff', 'item_quantity',
+            'item_unit_price', 'item_discounted_price',
+        ],
         rows: [],
     };
+
     for (const rec of salesDetails) {
         const d = rec.saleData ?? {};
         const s = d.sale ?? {};
         for (const refund of d.refunds ?? []) {
-            sheet.rows.push([s.id ?? null, s.saleDate ?? null, JSON.stringify(refund)]);
+            if ((refund?.deletedAt ?? refund?.deleteAt ?? null) != null) continue;
+            const base: Cell[] = [
+                s.id ?? null,
+                s.saleDate ?? null,
+                refund?.id ?? null,
+                refund?.createdAt ?? refund?.created_at ?? null,
+                refund?.createdByFullName ?? refund?.createdBy ?? null,
+                refund?.refundMethod ?? refund?.method ?? null,
+                toNum(refund?.total ?? refund?.amount),
+                refund?.reason ?? refund?.notes ?? null,
+            ];
+            const lines: any[] = Array.isArray(refund?.lines) ? refund.lines : [];
+            if (lines.length === 0) {
+                sheet.rows.push([...base, null, null, null, null, null, null]);
+                continue;
+            }
+            for (const line of lines) {
+                sheet.rows.push([
+                    ...base,
+                    line?.item?.name ?? null,
+                    line?.item?.type ?? null,
+                    line?.item?.staffFullName ?? null,
+                    toNum(line?.quantity),
+                    toNum(line?.item?.unitPrice),
+                    toNum(line?.item?.discountedPrice),
+                ]);
+            }
         }
     }
     return sheet;

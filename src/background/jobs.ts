@@ -39,19 +39,21 @@ function newJob(steps: { appointments: boolean; sales: boolean }, s: Settings): 
         failedSaleIds: [],
         failedWindows: [],
         stats: { windows: 0, appointmentObjects: 0, salesFetched: 0 },
+        startedAtEpoch: Date.now(),
     };
 }
 
 export async function startSync(steps: { appointments: boolean; sales: boolean }): Promise<void> {
     const existing = await getJob();
-    if (existing?.status === 'running') throw new Error('A sync job is already running.');
+    if (existing?.status === 'running') throw new Error('A sync is already running.');
     const settings = await getSettings();
     const session = await getSession();
     if (!session) throw new Error('Not logged in. Open app.mangomint.com and sign in first.');
     const job = newJob(steps, settings);
     await saveJob(job);
-    await log('info', `Sync started (${[steps.appointments && 'appointments', steps.sales && 'sales'].filter(Boolean).join(' + ')}).`);
-    void maybeRun();
+    const parts = [steps.appointments && 'appointments', steps.sales && 'sales'].filter(Boolean).join(' and ');
+    await log('info', `Started: collecting ${parts} from ${fmtDateRange(settings, steps)}.`);
+    await kick();
 }
 
 export async function pauseJob(): Promise<void> {
@@ -60,7 +62,7 @@ export async function pauseJob(): Promise<void> {
     if (job?.status === 'running') {
         job.status = 'paused';
         await saveJob(job);
-        await log('info', 'Sync paused.');
+        await log('info', 'Paused.');
     }
 }
 
@@ -71,22 +73,31 @@ export async function resumeJob(): Promise<void> {
         job.error = undefined;
         job.authBlocked = undefined;
         await saveJob(job);
-        await log('info', 'Sync resumed.');
-        void maybeRun();
+        await log('info', 'Continued.');
+        await kick();
     }
 }
 
 export async function retryFailedSales(): Promise<void> {
     const prev = await getJob();
     const failed = prev?.failedSaleIds ?? [];
-    if (failed.length === 0) throw new Error('No failed sale IDs to retry.');
+    if (failed.length === 0) throw new Error('No failed sales to retry.');
     const settings = await getSettings();
     const job = newJob({ appointments: false, sales: true }, settings);
     job.phase = 'sales-details';
     job.detailIds = [...failed].sort((a, b) => b - a);
     await saveJob(job);
-    await log('info', `Retrying ${failed.length} failed sale(s)…`);
-    void maybeRun();
+    await log('info', `Trying ${failed.length} failed sale(s) again…`);
+    await kick();
+}
+
+async function kick(): Promise<void> {
+    try {
+        await chrome.runtime.sendMessage({ type: 'kick' });
+    } catch {
+        /* message to self only wakes the worker if it was idle */
+    }
+    await maybeRun();
 }
 
 async function heartbeat(): Promise<void> {
@@ -110,22 +121,27 @@ export async function maybeRun(): Promise<void> {
                 break;
             }
             await heartbeat();
+            const wasPhase = j.phase;
             try {
                 await doUnit(j);
             } catch (e) {
                 if (e instanceof AuthError) {
                     j.status = 'error';
                     j.authBlocked = true;
-                    j.error = `${e.message}. Log in to app.mangomint.com again, then press Resume.`;
+                    j.error = 'Your MangoMint login expired.';
                 } else {
                     j.status = 'error';
                     j.error = String((e as Error)?.message ?? e);
                 }
-                await log('error', `Job stopped: ${j.error}`);
+                await log('error', `Needs attention: ${j.error}`);
                 await saveJob(j);
                 break;
             }
-            // Guarded save: honor a pause that happened while the unit was running.
+            if (j.phase === 'done') {
+                await onJobFinished(j);
+            } else if (wasPhase !== j.phase) {
+                await onPhaseChanged(j);
+            }
             const current = await getJob();
             if (current && current.status !== 'running') break;
             await saveJob(j);
@@ -134,6 +150,31 @@ export async function maybeRun(): Promise<void> {
         }
     } finally {
         runnerActive = false;
+    }
+}
+
+async function onPhaseChanged(j: SyncJob): Promise<void> {
+    if (j.phase === 'sales-index') {
+        await log('info', 'Appointments collected. Finding your sales…');
+    } else if (j.phase === 'sales-details') {
+        await log('info', `Found ${j.detailIds.length} sales in this time range. Loading details…`);
+    }
+}
+
+async function onJobFinished(j: SyncJob): Promise<void> {
+    j.endedAtEpoch = Date.now();
+    const parts: string[] = [];
+    if (j.steps.appointments) parts.push('appointments');
+    if (j.steps.sales) parts.push(`sales (this range: ${j.stats.salesFetched})`);
+    await log('info', `Finished: ${parts.join(' and ')} collected.`);
+    if (j.failedSaleIds.length > 0) {
+        await log('warn', `${j.failedSaleIds.length} sale(s) could not be loaded: ${j.failedSaleIds.join(', ')}.`);
+    }
+    // Tell any open dashboard to build and download the Excel workbook.
+    try {
+        await chrome.runtime.sendMessage({ type: 'auto-export', jobId: j.id });
+    } catch {
+        /* no dashboard open: the user can download manually anytime */
     }
 }
 
@@ -161,21 +202,26 @@ async function doUnit(job: SyncJob): Promise<void> {
     }
 }
 
+function fmtDateRange(s: Settings, steps: { appointments: boolean; sales: boolean }): string {
+    const bits: string[] = [];
+    if (steps.appointments) bits.push(`appointments from ${s.appointmentFrom}`);
+    if (steps.sales) bits.push(`sales from ${s.saleFrom}`);
+    return bits.join(', ');
+}
+
 function advanceAfterAppointments(job: SyncJob): void {
     if (job.steps.sales) {
         job.phase = 'sales-index';
-        void log('info', 'Appointments phase complete. Starting sales index…');
     } else {
         job.phase = 'done';
         job.status = 'done';
-        void log('info', 'DONE. Appointments sync finished.');
     }
 }
 
 // ---- staff -----------------------------------------------------------------
 
 async function unitStaff(job: SyncJob, session: SessionInfo): Promise<void> {
-    await log('info', 'Fetching staff list…');
+    await log('info', 'Reading your team list…');
     const resp = await apiJson(API_STAFF, 'POST', { includeProducts: true }, session);
 
     const valid =
@@ -183,7 +229,7 @@ async function unitStaff(job: SyncJob, session: SessionInfo): Promise<void> {
         resp.staffById && typeof resp.staffById === 'object' &&
         Array.isArray(resp.staffIdList) &&
         resp.listMetadata && typeof resp.listMetadata === 'object';
-    if (!valid) throw new Error('Staff endpoint returned an unexpected response shape.');
+    if (!valid) throw new Error('MangoMint returned an unexpected staff list.');
 
     await setStaff(resp);
 
@@ -198,7 +244,7 @@ async function unitStaff(job: SyncJob, session: SessionInfo): Promise<void> {
     job.preferredDays = settings.preferredWindowDays;
     job.phase = 'appointments';
 
-    await log('info', `Staff discovered: ${active.length} current, ${new Set(archived).size} archived.`);
+    await log('info', `Found ${active.length} current and ${new Set(archived).size} former team members.`);
 }
 
 // ---- appointments -------------------------------------------------------------
@@ -265,11 +311,10 @@ async function unitAppointments(job: SyncJob, s: Settings, session: SessionInfo)
     const rec = staff?.staffById?.[String(staffId)];
     const staffName = rec
         ? [rec.firstName, rec.lastName].filter((x: string) => x && x !== '').join(' ') || `Staff #${staffId}`
-        : `Archived staff #${staffId}`;
+        : `Former staff #${staffId}`;
 
     const startEpoch = dateToEpoch(s.appointmentFrom);
     if (job.cursorEpoch <= startEpoch) {
-        await log('info', `Staff ${job.staffIndex + 1}/${staffIds.length} ${staffName}: done.`);
         job.staffIndex++;
         job.cursorEpoch = dateToEpoch(addDaysISO(addMonthsClamped(todayLocalISO(), s.forwardMonths), 1));
         job.preferredDays = s.preferredWindowDays;
@@ -336,14 +381,12 @@ async function unitAppointments(job: SyncJob, s: Settings, session: SessionInfo)
             job.failedWindows = [...(job.failedWindows ?? []), failedWindow];
             job.status = 'error';
             job.error =
-                `MangoMint did not return a valid one-day appointment window for ${staffName} (ID ${staffId}) ` +
-                `on ${startDate}. No data was skipped. Resolve the issue and press Resume to retry.`;
+                `MangoMint did not answer for ${staffName} on ${startDate}. Nothing was skipped. Press "Try again" to continue.`;
             await log('error', job.error);
             return;
         }
 
         const next = Math.max(1, Math.floor(windowDays / 2));
-        await log('warn', `Staff ${staffId}: reducing window ${windowDays} → ${next} days.`);
         windowDays = next;
         job.preferredDays = next;
         await heartbeat();
@@ -369,19 +412,10 @@ async function unitAppointments(job: SyncJob, s: Settings, session: SessionInfo)
         ...Object.keys(resp.appointments?.byId ?? {}),
         ...Object.keys(resp.calendarObjects?.appointmentsById ?? {}),
     ].map(String)).size;
-    const listedCount = new Set(
-        Object.values(resp.appointments?.idsByDay ?? {}).flat().map(String),
-    ).size;
 
     job.stats.windows++;
     job.stats.appointmentObjects += objectCount;
     job.cursorEpoch = windowStartEpoch;
-
-    await log(
-        'info',
-        `Staff ${job.staffIndex + 1}/${staffIds.length} ${staffName} | ${startDate} → ${requestedLastDate}: ` +
-        `${objectCount} objects; ${listedCount} IDs listed.`,
-    );
 }
 
 // ---- sales index -------------------------------------------------------------
@@ -394,7 +428,6 @@ async function unitSalesIndex(job: SyncJob, s: Settings, session: SessionInfo): 
         job.detailIds = unique;
         job.detailIndex = 0;
         job.phase = 'sales-details';
-        await log('info', `Unique sales discovered in timeframe: ${unique.length}`);
         return;
     }
 
@@ -432,7 +465,7 @@ async function unitSalesIndex(job: SyncJob, s: Settings, session: SessionInfo): 
         resp && Array.isArray(resp.idList) &&
         resp.byId && typeof resp.byId === 'object' &&
         typeof resp.noMoreData === 'boolean';
-    if (!valid) throw new Error('Sales index returned an unexpected response shape.');
+    if (!valid) throw new Error('MangoMint returned an unexpected sales list.');
 
     for (const listId of resp.idList as any[]) {
         const saleId = resp.byId[String(listId)]?.saleId;
@@ -450,16 +483,18 @@ async function unitSalesIndex(job: SyncJob, s: Settings, session: SessionInfo): 
 // ---- sales details -----------------------------------------------------------
 
 async function unitSaleDetails(job: SyncJob, session: SessionInfo): Promise<void> {
+    // Retry failed sales in-place so the progress denominator never lies.
     if (job.detailIndex >= job.detailIds.length) {
+        if (job.failedSaleIds.length > 0) {
+            job.detailIds = [...job.failedSaleIds];
+            job.failedSaleIds = [];
+            job.detailIndex = 0;
+            return;
+        }
         job.phase = 'done';
         job.status = 'done';
         job.currentStaffName = undefined;
         job.currentWindowLabel = undefined;
-        const failed = job.failedSaleIds.length;
-        await log('info', `DONE. Sales fetched this run: ${job.detailIds.length}; failed: ${failed}.`);
-        if (failed > 0) {
-            await log('warn', `Failed sale IDs: ${job.failedSaleIds.join(', ')} — use "Retry failed" to fetch them again.`);
-        }
         return;
     }
 
@@ -468,14 +503,13 @@ async function unitSaleDetails(job: SyncJob, session: SessionInfo): Promise<void
 
     try {
         const detail = await apiJson(`${API_SALE_DETAIL}/${saleId}`, 'GET', null, session);
-        if (detail?.saleData?.sale?.id == null) throw new Error('Missing saleData.sale.id');
+        if (detail?.saleData?.sale?.id == null) throw new Error('unexpected sale response');
         detail._id = String(detail.saleData.sale.id);
         await putSale(detail);
         job.stats.salesFetched++;
     } catch (e) {
         if (e instanceof AuthError) throw e;
         job.failedSaleIds.push(saleId);
-        await log('warn', `Sale ${saleId}: ${(e as Error)?.message ?? e}`);
     }
     job.detailIndex++;
 }

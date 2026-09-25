@@ -1,9 +1,9 @@
-# KiwiBasil — MangoMint Data Export
+# KiwiBasil: MangoMint Data Export
 
-Chrome extension (MV3) that downloads your complete MangoMint history —
-appointments, sales, payments, tips — as **one clean Excel workbook**, using
-your normal browser login. No passwords, no API keys, nothing uploaded:
-everything is extracted and processed locally on your computer.
+Chrome extension (MV3) that downloads your MangoMint history (appointments,
+sales, payments, tips) as one clean Excel workbook, using your normal browser
+login. No passwords, no API keys, nothing uploaded: everything is extracted
+and processed locally on your computer.
 
 ## Build
     npm install
@@ -15,24 +15,26 @@ everything is extracted and processed locally on your computer.
 
 ## Usage
 1. Open the dashboard (extension icon → "Open dashboard").
-2. Step 1: log in to app.mangomint.com — the page detects it automatically.
-3. Step 2: press "Start sync". First full sync can take a while; you can close
-   the tab — it continues in the background and can be paused/resumed.
-4. Step 3: choose the tabs you want and press "Download Excel".
+2. Step 1: log in to app.mangomint.com. The page detects it automatically.
+3. Step 2: press "Start sync". By default it collects the last 90 days plus
+   30 days ahead, so the first run is quick. You can close the tab while it
+   works; it continues in the background and can be paused and resumed.
+4. When the sync finishes, your Excel file downloads automatically. Choose
+   which tabs it contains in step 3.
 
 ## The Excel workbook
-- READ ME — what each tab contains
-- Sales Report — one row per sale: services, retail, tips, refunds, status
-- Appointments — every visit with client, staff, services, price, status
-- Tips — per staff member, ready for payroll
-- Optional: Sale Items, Appointment Services, Payments, Transactions, Refunds
-
-Raw CSV/JSON files (byte-compatible with the original bash scripts) remain
-available under "Advanced".
+- READ ME: what each tab contains
+- Sales Report: one row per sale (services, retail, tips, refunds, status)
+- Appointments: every visit with client, staff, services, price, status
+- Tips: per staff member, ready for payroll
+- Optional: Refunds, Sale Items, Appointment Services, Payments, Transactions
 
 ## Notes
-- Auth is derived live from the `mtSession` cookie (its `jti` claim becomes
-  `x-mt-auth-token-id`); nothing is stored.
-- The extension learns volatile API headers (app version, flags) by watching
-  the real app's traffic, so it survives MangoMint deploys.
-- Data lives in IndexedDB; syncs are incremental and resumable.
+- Auth is derived live from the mtSession cookie (its jti claim becomes
+  x-mt-auth-token-id). Nothing is stored.
+- Volatile API headers are learned by watching the real app's traffic, so the
+  extension survives MangoMint deploys.
+- Data lives in IndexedDB. Syncs are incremental and resumable; history can be
+  extended back to 2017 (when MangoMint launched) in Advanced settings.
+- A backup of the local database (staff.json plus two JSONL files) is available
+  under Advanced, but you normally never need it.
