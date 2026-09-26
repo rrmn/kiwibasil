@@ -4,6 +4,32 @@ import { EXCEL_SHEETS, downloadExcel } from '../lib/export.js';
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const send = <T = any>(msg: any): Promise<T> => chrome.runtime.sendMessage(msg);
 
+async function sendChecked(msg: any): Promise<any> {
+    const resp = await send(msg);
+    if (!resp?.ok) throw new Error(resp?.error ?? 'Something went wrong.');
+    return resp;
+}
+
+function busyBtn(btn: HTMLButtonElement, label: string): void {
+    if (!btn.dataset.label) btn.dataset.label = btn.textContent ?? '';
+    btn.textContent = label;
+    btn.disabled = true;
+}
+
+function unbusyBtn(btn: HTMLButtonElement): void {
+    if (btn.dataset.label) btn.textContent = btn.dataset.label;
+    delete btn.dataset.label;
+    btn.disabled = false;
+}
+
+function setMsg(text: string): void {
+    const el = $('popup-msg');
+    el.classList.remove('animate-panel-in');
+    void el.offsetWidth;
+    el.textContent = text;
+    el.classList.add('animate-panel-in');
+}
+
 function overallPercent(job: SyncJob): number {
     const both = job.steps.appointments && job.steps.sales;
     const aOnly = job.steps.appointments && !job.steps.sales;
@@ -38,6 +64,8 @@ function fmtDate(iso: string | null): string {
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+let lastDotClass = '';
+
 async function refresh(): Promise<void> {
     let state: StateSnapshot;
     try {
@@ -50,12 +78,19 @@ async function refresh(): Promise<void> {
     const dot = $('popup-dot');
     const connected = !!state.session && !state.session.expired;
     const companyName = state.company?.companyName ?? null;
+    const dotClass = connected ? 'h-2.5 w-2.5 rounded-full bg-brand-500 transition-colors duration-300' : 'h-2.5 w-2.5 rounded-full bg-red-400 transition-colors duration-300';
+    if (lastDotClass && lastDotClass !== dotClass) {
+        dot.classList.remove('animate-pop');
+        void dot.offsetWidth;
+        dot.classList.add('animate-pop');
+    }
+    lastDotClass = dotClass;
+    dot.className = dotClass;
+
     if (!connected) {
-        dot.className = 'h-2.5 w-2.5 rounded-full bg-red-400';
         dot.title = 'Not logged in';
         $('popup-status').textContent = 'Not logged in, open app.mangomint.com';
     } else {
-        dot.className = 'h-2.5 w-2.5 rounded-full bg-brand-500';
         dot.title = companyName ?? `Account ${state.session!.cid}`;
         const appts = state.dateRange.appointments;
         const sales = state.dateRange.sales;
@@ -93,30 +128,48 @@ async function refresh(): Promise<void> {
 
     const running = job?.status === 'running';
     const resumable = job?.status === 'paused' || job?.status === 'error';
-    const pauseBtn = $('btn-pause-resume');
+    const pauseBtn = $('btn-pause-resume') as HTMLButtonElement;
     pauseBtn.classList.toggle('hidden', !running && !resumable);
-    pauseBtn.textContent = running ? 'Pause' : 'Continue';
+    if (!pauseBtn.dataset.label) pauseBtn.textContent = running ? 'Pause' : 'Continue';
     ($('btn-sync') as HTMLButtonElement).disabled = !connected || running;
 }
 
-$('btn-sync').addEventListener('click', () =>
-    void send({ type: 'start-sync', steps: { appointments: true, sales: true } }).then(refresh));
-$('btn-pause-resume').addEventListener('click', () => {
-    const label = $('btn-pause-resume').textContent;
-    void send({ type: label === 'Pause' ? 'pause' : 'resume' }).then(refresh);
+$('btn-sync').addEventListener('click', () => {
+    const btn = $('btn-sync') as HTMLButtonElement;
+    busyBtn(btn, 'Starting…');
+    void sendChecked({ type: 'start-sync', steps: { appointments: true, sales: true } })
+        .then(() => { setMsg('Sync started.'); return refresh(); })
+        .catch((e) => setMsg(e?.message ?? 'Could not start.'))
+        .finally(() => setTimeout(() => unbusyBtn(btn), 600));
 });
+
+$('btn-pause-resume').addEventListener('click', () => {
+    const btn = $('btn-pause-resume') as HTMLButtonElement;
+    const isPause = btn.textContent === 'Pause';
+    busyBtn(btn, isPause ? 'Pausing…' : 'Continuing…');
+    void sendChecked({ type: isPause ? 'pause' : 'resume' })
+        .then(() => refresh())
+        .catch((e) => setMsg(e?.message ?? 'Could not update.'))
+        .finally(() => setTimeout(() => unbusyBtn(btn), 600));
+});
+
 $('btn-open-dash').addEventListener('click', () =>
     void chrome.tabs.create({ url: chrome.runtime.getURL('dashboard/dashboard.html') }));
 
 $('btn-download').addEventListener('click', () => {
-    $('popup-msg').textContent = 'Building Excel…';
+    const btn = $('btn-download') as HTMLButtonElement;
+    busyBtn(btn, 'Building…');
+    setMsg('Building Excel…');
     void (async () => {
         const saved = (await chrome.storage.local.get('mm-sheet-selection'))['mm-sheet-selection'];
         const ids: string[] = Array.isArray(saved) && saved.length > 0
             ? saved
             : EXCEL_SHEETS.filter((s) => s.defaultSelected).map((s) => s.id);
         await downloadExcel(ids, (m) => { $('popup-msg').textContent = m; });
-    })().catch((e) => { $('popup-msg').textContent = `Failed: ${e?.message ?? e}`; });
+    })()
+        .then(() => setMsg('Downloading, check your downloads. 🥝'))
+        .catch((e) => setMsg(`Failed: ${e?.message ?? e}`))
+        .finally(() => unbusyBtn(btn));
 });
 
 void refresh();

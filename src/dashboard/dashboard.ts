@@ -14,16 +14,108 @@ const show = (id: string): void => $(id).classList.remove('hidden');
 const hide = (id: string): void => $(id).classList.add('hidden');
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-const CIRCLE_BASE = 'flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full font-bangers text-xl tracking-wide ';
+/** Like send(), but turns {ok:false} into a thrown error so buttons can react. */
+async function sendChecked(msg: any): Promise<any> {
+    const resp = await send(msg);
+    if (!resp?.ok) throw new Error(resp?.error ?? 'Something went wrong.');
+    return resp;
+}
+
+// ---------------------------------------------------------------------------
+// Micro-interactions: toasts, confetti, busy buttons, animated transitions
+// ---------------------------------------------------------------------------
+
+function toast(msg: string, kind: 'ok' | 'warn' | 'error' = 'ok'): void {
+    const wrap = $('toast-wrap');
+    const el = document.createElement('div');
+    const colors =
+        kind === 'ok' ? 'bg-slate-900 text-white'
+            : kind === 'warn' ? 'bg-amber-500 text-white'
+                : 'bg-red-500 text-white';
+    el.className = `pointer-events-auto animate-toast-in rounded-full px-4 py-2 text-xs font-semibold shadow-lg ${colors}`;
+    el.textContent = msg;
+    wrap.appendChild(el);
+    setTimeout(() => {
+        el.classList.remove('animate-toast-in');
+        el.classList.add('animate-toast-out');
+        setTimeout(() => el.remove(), 260);
+    }, 3200);
+}
+
+function fireConfetti(): void {
+    const wrap = $('confetti-wrap');
+    const glyphs = ['🥝', '🌿', '✨'];
+    const colors = ['#22c55e', '#4ade80', '#2dd4bf', '#fbbf24', '#fb7185'];
+    for (let i = 0; i < 28; i++) {
+        const p = document.createElement('div');
+        const useGlyph = Math.random() < 0.3;
+        p.className = 'absolute top-0 animate-confetti-fall';
+        p.style.left = `${Math.random() * 100}%`;
+        p.style.animationDelay = `${Math.random() * 0.5}s`;
+        if (useGlyph) {
+            p.textContent = glyphs[Math.floor(Math.random() * glyphs.length)];
+            p.style.fontSize = `${14 + Math.random() * 10}px`;
+        } else {
+            p.style.width = `${6 + Math.random() * 6}px`;
+            p.style.height = `${8 + Math.random() * 8}px`;
+            p.style.borderRadius = '2px';
+            p.style.background = colors[Math.floor(Math.random() * colors.length)];
+        }
+        wrap.appendChild(p);
+        setTimeout(() => p.remove(), 2600);
+    }
+}
+
+function busyBtn(btn: HTMLButtonElement, label: string): void {
+    if (!btn.dataset.label) btn.dataset.label = btn.textContent ?? '';
+    btn.textContent = label;
+    btn.disabled = true;
+}
+
+function unbusyBtn(btn: HTMLButtonElement): void {
+    if (btn.dataset.label) btn.textContent = btn.dataset.label;
+    delete btn.dataset.label;
+    btn.disabled = false;
+}
+
+/** Runs an action with a busy label; toasts on failure. Returns success. */
+async function withBusy(btn: HTMLButtonElement, label: string, action: () => Promise<void>): Promise<void> {
+    busyBtn(btn, label);
+    try {
+        await action();
+    } catch (e: any) {
+        toast(e?.message ?? 'Something went wrong.', 'error');
+    } finally {
+        setTimeout(() => unbusyBtn(btn), 400);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Step circles (pop on state change)
+// ---------------------------------------------------------------------------
+
+const CIRCLE_BASE = 'flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full font-bangers text-xl tracking-wide transition-colors duration-300 ';
 const CIRCLE_OFF = 'bg-slate-100 text-slate-400';
 const CIRCLE_ON = 'bg-brand-500 text-white';
 const CIRCLE_DONE = 'bg-brand-100 text-brand-700';
+
+const circleLast: Record<string, string> = {};
 
 function setCircle(id: string, state: 'off' | 'on' | 'done'): void {
     const el = $(id);
     el.className = CIRCLE_BASE + (state === 'done' ? CIRCLE_DONE : state === 'on' ? CIRCLE_ON : CIRCLE_OFF);
     el.textContent = state === 'done' ? '✓' : id === 'step1-circle' ? '1' : id === 'step2-circle' ? '2' : '3';
+    if (circleLast[id] !== undefined && circleLast[id] !== state) {
+        el.classList.remove('animate-pop');
+        void el.offsetWidth; // restart the animation
+        el.classList.add('animate-pop');
+    }
+    circleLast[id] = state;
 }
+
+// ---------------------------------------------------------------------------
+// Formatting helpers
+// ---------------------------------------------------------------------------
 
 function fmtDate(iso: string | null | undefined): string {
     if (!iso) return '';
@@ -142,23 +234,36 @@ function renderConnect(state: StateSnapshot): void {
     $('admin-banner').classList.toggle('hidden', !(connected && state.companyBlocked));
 }
 
+// Sync panel switching with animated entrances.
+const SYNC_BOXES = ['sync-idle', 'sync-running', 'sync-paused', 'sync-error', 'sync-done'];
+let currentSyncBox = '';
+let prevJobStatus: string | null = null;
+
+function showSyncBox(id: string): void {
+    SYNC_BOXES.forEach((b) => (b === id ? show(b) : hide(b)));
+    if (currentSyncBox !== id) {
+        currentSyncBox = id;
+        const el = $(id);
+        el.classList.remove('animate-panel-in');
+        void el.offsetWidth;
+        el.classList.add('animate-panel-in');
+    }
+}
+
 function renderSync(state: StateSnapshot): void {
     const job = state.job;
     const connected = !!state.session && !state.session.expired;
 
-    const boxes = ['sync-idle', 'sync-running', 'sync-paused', 'sync-error', 'sync-done'];
-    const showOnly = (id: string) => boxes.forEach((b) => (b === id ? show(b) : hide(b)));
-
     if (!connected) {
-        showOnly('sync-idle');
+        showSyncBox('sync-idle');
         ($('btn-sync') as HTMLButtonElement).disabled = true;
         setCircle('step2-circle', 'off');
     } else if (!job) {
-        showOnly('sync-idle');
+        showSyncBox('sync-idle');
         ($('btn-sync') as HTMLButtonElement).disabled = false;
         setCircle('step2-circle', state.counts.appointments + state.counts.sales > 0 ? 'done' : 'on');
     } else if (job.status === 'running') {
-        showOnly('sync-running');
+        showSyncBox('sync-running');
         setCircle('step2-circle', 'on');
         const pct = overallPercent(job);
         ($('sync-bar') as HTMLElement).style.width = `${pct}%`;
@@ -194,11 +299,11 @@ function renderSync(state: StateSnapshot): void {
         $('sync-detail').textContent = detail;
         $('sync-eta').textContent = eta;
     } else if (job.status === 'paused') {
-        showOnly('sync-paused');
+        showSyncBox('sync-paused');
         setCircle('step2-circle', 'on');
         $('sync-paused-detail').textContent = `${overallPercent(job)}% done. Continue whenever you are ready.`;
     } else if (job.status === 'error') {
-        showOnly('sync-error');
+        showSyncBox('sync-error');
         setCircle('step2-circle', 'on');
         if (job.authBlocked) {
             $('sync-error-msg').textContent = 'Your MangoMint login expired. Log in again, then press "Try again".';
@@ -208,7 +313,7 @@ function renderSync(state: StateSnapshot): void {
             hide('btn-login-again');
         }
     } else if (job.status === 'done') {
-        showOnly('sync-done');
+        showSyncBox('sync-done');
         setCircle('step2-circle', 'done');
 
         // Honest coverage statement: compare stored ranges against today.
@@ -221,7 +326,7 @@ function renderSync(state: StateSnapshot): void {
 
         const box = $('sync-done-box');
         if (apptsCurrent && salesCurrent) {
-            box.className = 'flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50/70 p-4';
+            box.className = 'flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50/70 p-4 transition-colors duration-300';
             $('sync-done-title').textContent = 'Up to date';
             $('sync-done-msg').textContent =
                 `${state.counts.appointments.toLocaleString()} appointments, ${state.counts.sales.toLocaleString()} sales and ` +
@@ -229,7 +334,7 @@ function renderSync(state: StateSnapshot): void {
                 (lastSyncAt ? `, checked ${lastSyncAt}` : '') + '.';
             hide('btn-check-new');
         } else {
-            box.className = 'flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4';
+            box.className = 'flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 transition-colors duration-300';
             $('sync-done-title').textContent = 'Sync finished';
             const gaps: string[] = [];
             if (!apptsCurrent && ar.to) gaps.push(`appointments coverage ends ${fmtDate(ar.to)}`);
@@ -241,6 +346,13 @@ function renderSync(state: StateSnapshot): void {
             show('btn-check-new');
         }
     }
+
+    // Celebrate the moment a running/paused/error job flips to done.
+    const status = job?.status ?? null;
+    if (status === 'done' && prevJobStatus !== null && prevJobStatus !== 'done') {
+        fireConfetti();
+    }
+    prevJobStatus = status;
 
     // failures box (visible in any state)
     const failedSales = job?.failedSaleIds ?? [];
@@ -273,9 +385,9 @@ function fmtMoneyCompact(v: number): string {
     return `${currencySymbol}${Math.round(v).toLocaleString()}`;
 }
 
-function statChip(label: string, value: string, sub: string, amber: boolean): string {
+function statChip(label: string, value: string, sub: string, amber: boolean, delay: number): string {
     return (
-        `<div class="rounded-2xl border ${amber ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-white'} p-3.5">` +
+        `<div class="animate-pop-in rounded-2xl border ${amber ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-white'} p-3.5 transition-all duration-300 hover:-translate-y-1 hover:shadow-soft" style="animation-delay: ${delay}ms">` +
         `<div class="text-[11px] font-medium text-slate-400">${esc(label)}</div>` +
         `<div class="font-bangers text-2xl tracking-wide ${amber ? 'text-amber-600' : 'text-slate-900'}">${esc(value)}</div>` +
         (sub ? `<div class="text-[10px] text-slate-400">${esc(sub)}</div>` : '') +
@@ -288,24 +400,24 @@ const DONUT_COLORS = ['#22c55e', '#2dd4bf', '#fb7185', '#fbbf24', '#cbd5e1'];
 function renderInsightsDom(ins: Insights, state: StateSnapshot): void {
     // stat strip
     const chips: string[] = [];
-    chips.push(statChip('Open sales', String(ins.openSales), ins.openSales > 0 ? 'never closed' : 'nothing outstanding', ins.openSales > 0));
+    chips.push(statChip('Open sales', String(ins.openSales), ins.openSales > 0 ? 'never closed' : 'nothing outstanding', ins.openSales > 0, 0));
     chips.push(statChip(
         'Gift cards outstanding',
         ins.giftOutstanding != null ? fmtMoneyCompact(ins.giftOutstanding) : '—',
         ins.giftCount > 0 ? `${ins.giftCount} card${ins.giftCount === 1 ? '' : 's'} · live balances` : 'no gift card sales yet',
-        false,
+        false, 70,
     ));
     chips.push(statChip(
         'Locations',
         state.company ? String(state.company.locations.length) : '—',
         state.company ? 'from business settings' : 'sync as admin to load',
-        false,
+        false, 140,
     ));
     const syncedThrough = [state.dateRange.appointments.to, state.dateRange.sales.to].filter(Boolean).sort().pop() ?? null;
-    chips.push(statChip('Synced through', syncedThrough ? fmtDate(syncedThrough) : '—', 'newer data needs a sync', false));
+    chips.push(statChip('Synced through', syncedThrough ? fmtDate(syncedThrough) : '—', 'newer data needs a sync', false, 210));
     $('stat-strip').innerHTML = chips.join('');
 
-    // bars: revenue by month
+    // bars: revenue by month (grow from zero, staggered)
     const barsRow = $('bars-row');
     const barsLabels = $('bars-labels');
     const months = ins.monthly;
@@ -323,11 +435,16 @@ function renderInsightsDom(ins: Insights, state: StateSnapshot): void {
                 const last = i === months.length - 1;
                 return (
                     `<div class="flex h-full flex-1 flex-col justify-end">` +
-                    `<div class="w-full rounded-t-lg ${last ? 'bg-brand-500 shadow-glow' : i >= months.length - 3 ? 'bg-brand-300' : 'bg-brand-200'}" ` +
-                    `style="height: ${h}%;" title="${esc(m.month)}: ${esc(fmtMoneyCompact(m.net))}"></div></div>`
+                    `<div data-h="${h}" class="w-full rounded-t-lg transition-[height] duration-700 ease-out ${last ? 'bg-brand-500 shadow-glow' : i >= months.length - 3 ? 'bg-brand-300' : 'bg-brand-200'}" ` +
+                    `style="height: 0%; transition-delay: ${i * 70}ms;" title="${esc(m.month)}: ${esc(fmtMoneyCompact(m.net))}"></div></div>`
                 );
             })
             .join('');
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            barsRow.querySelectorAll<HTMLElement>('[data-h]').forEach((el) => {
+                el.style.height = `${el.dataset.h}%`;
+            });
+        }));
         barsLabels.innerHTML = months
             .map((m) => {
                 const label = new Date(`${m.month}-02T00:00:00`).toLocaleDateString(undefined, { month: 'short' });
@@ -336,7 +453,7 @@ function renderInsightsDom(ins: Insights, state: StateSnapshot): void {
             .join('');
     }
 
-    // donut: sales by category
+    // donut: sales by category (segments draw in, staggered)
     const donut = $('donut');
     const legend = $('donut-legend');
     const cats = ins.categories;
@@ -356,11 +473,11 @@ function renderInsightsDom(ins: Insights, state: StateSnapshot): void {
             const pct = (c.value / totalCat) * 100;
             const color = DONUT_COLORS[Math.min(i, DONUT_COLORS.length - 1)];
             circles.push(
-                `<circle cx="21" cy="21" r="15.9155" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" ` +
+                `<circle class="donut-seg" style="animation-delay: ${i * 130}ms" cx="21" cy="21" r="15.9155" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" ` +
                 `stroke-dasharray="${pct.toFixed(2)} ${(100 - pct).toFixed(2)}" stroke-dashoffset="${(25 - cum).toFixed(2)}"></circle>`,
             );
             legendRows.push(
-                `<li class="flex items-center gap-2"><span class="h-2.5 w-2.5 rounded-full" style="background:${color}"></span>${esc(c.name)} · ${Math.round(pct)}%</li>`,
+                `<li class="flex animate-pop-in items-center gap-2" style="animation-delay: ${i * 90}ms"><span class="h-2.5 w-2.5 rounded-full" style="background:${color}"></span>${esc(c.name)} · ${Math.round(pct)}%</li>`,
             );
             cum += pct;
         });
@@ -438,7 +555,7 @@ function renderSheetList(state: StateSnapshot): void {
                         : '';
         const label = document.createElement('label');
         label.className =
-            'grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 transition-all hover:border-brand-400 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/60';
+            'grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 transition-all duration-300 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-soft has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/60';
         label.innerHTML =
             `<input type="checkbox" data-sheet="${s.id}" class="h-5 w-5 accent-brand-500"${selection.includes(s.id) ? ' checked' : ''} />` +
             `<span class="min-w-0"><span class="block text-sm font-semibold text-slate-900">${esc(s.sheetName)}<span class="font-normal text-slate-400">${rowsSuffix}</span></span>` +
@@ -493,7 +610,7 @@ async function openColumnEditor(sheetId: string): Promise<void> {
     try {
         editorAll = await getSheetColumns(sheetId);
     } catch (e: any) {
-        $('export-status').textContent = `Failed: ${e?.message ?? e}`;
+        toast(`Could not load columns: ${e?.message ?? e}`, 'error');
         return;
     }
     const saved = columnPrefs[sheetId];
@@ -503,6 +620,10 @@ async function openColumnEditor(sheetId: string): Promise<void> {
     const modal = $('col-modal');
     modal.classList.remove('hidden');
     modal.classList.add('flex');
+    const panel = $('col-modal-panel');
+    panel.classList.remove('animate-modal-in');
+    void panel.offsetWidth;
+    panel.classList.add('animate-modal-in');
 }
 
 function closeColumnEditor(): void {
@@ -515,6 +636,9 @@ function closeColumnEditor(): void {
 $('col-modal-close').addEventListener('click', closeColumnEditor);
 $('col-modal').addEventListener('click', (e) => {
     if (e.target === $('col-modal')) closeColumnEditor();
+});
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeColumnEditor();
 });
 $('col-list').addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement;
@@ -536,23 +660,23 @@ $('col-save').addEventListener('click', () => {
     void (async () => {
         if (!editorSheetId) return;
         if (editorCols.length === 0) {
-            alert('Select at least one column.');
+            toast('Select at least one column.', 'warn');
             return;
         }
         const isDefault = editorCols.length === editorAll.length && editorCols.every((c, i) => c === editorAll[i]);
         const prefs = { ...columnPrefs };
         if (isDefault) delete prefs[editorSheetId];
         else prefs[editorSheetId] = [...editorCols];
-        const resp = await send({ type: 'save-column-prefs', columnPrefs: prefs });
-        if (!resp?.ok) {
-            alert(resp?.error ?? 'Could not save.');
+        try {
+            await sendChecked({ type: 'save-column-prefs', columnPrefs: prefs });
+        } catch (e: any) {
+            toast(e?.message ?? 'Could not save.', 'error');
             return;
         }
         columnPrefs = prefs;
         lastSheetSig = '';
         closeColumnEditor();
-        $('export-status').textContent = 'Column layout saved.';
-        setTimeout(() => { $('export-status').textContent = ''; }, 2500);
+        toast('Column layout saved.');
     })();
 });
 
@@ -564,15 +688,17 @@ function buildRawFileButtons(): void {
     for (const name of names) {
         const btn = document.createElement('button');
         btn.className =
-            'rounded-xl border border-slate-200 bg-white px-3 py-2 text-left font-mono text-[11px] text-slate-600 transition hover:border-brand-400 hover:text-brand-700';
+            'rounded-xl border border-slate-200 bg-white px-3 py-2 text-left font-mono text-[11px] text-slate-600 transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-400 hover:text-brand-700';
         btn.textContent = name;
         btn.addEventListener('click', async () => {
             $('export-status').textContent = `Building ${name}…`;
             try {
                 await downloadSingleFile(name);
-                $('export-status').textContent = `${name} downloaded.`;
+                $('export-status').textContent = '';
+                toast(`${name} downloaded.`);
             } catch (e: any) {
-                $('export-status').textContent = `Failed: ${e?.message ?? e}`;
+                $('export-status').textContent = '';
+                toast(`Failed: ${e?.message ?? e}`, 'error');
             }
         });
         container.appendChild(btn);
@@ -601,18 +727,20 @@ $('import-file').addEventListener('change', async () => {
     try {
         const payload = await Promise.all(files.map(async (f) => ({ name: f.name, base64: await fileToBase64(f) })));
         $('import-status').textContent = 'Importing…';
-        const resp = await send({ type: 'import-backup', files: payload });
-        if (!resp?.ok) throw new Error(resp?.error ?? 'Import failed.');
+        const resp = await sendChecked({ type: 'import-backup', files: payload });
         const bits: string[] = [];
         if (resp.appointments) bits.push(`${resp.appointments.toLocaleString()} appointments`);
         if (resp.sales) bits.push(`${resp.sales.toLocaleString()} sales`);
         if (resp.clients) bits.push(`${resp.clients.toLocaleString()} clients`);
         if (resp.staff) bits.push('staff list');
         if (resp.company) bits.push('company info');
-        $('import-status').textContent = bits.length > 0 ? `Imported ${bits.join(', ')}.` : 'Nothing importable found in those files.';
+        $('import-status').textContent = '';
+        if (bits.length > 0) toast(`Imported ${bits.join(', ')}.`);
+        else toast('Nothing importable found in those files.', 'warn');
         void refresh();
     } catch (e: any) {
-        $('import-status').textContent = `Import failed: ${e?.message ?? e}`;
+        $('import-status').textContent = '';
+        toast(`Import failed: ${e?.message ?? e}`, 'error');
     }
 });
 
@@ -675,7 +803,7 @@ function renderLocationPicker(state: StateSnapshot): void {
     const renderCard = (id: number, name: string, sub: string, closed: boolean): void => {
         const label = document.createElement('label');
         label.className =
-            'flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3 transition-all hover:border-brand-400 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/60';
+            'flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3 transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-400 hover:shadow-soft has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/60';
         label.innerHTML =
             `<input type="checkbox" data-location="${id}" class="mt-0.5 h-4 w-4 accent-brand-500"${selected.has(id) ? ' checked' : ''} />` +
             `<span class="min-w-0 flex-1">` +
@@ -721,32 +849,35 @@ async function saveSettings(): Promise<void> {
             .map((c) => Number(c.dataset.location))
             .filter((n) => Number.isInteger(n) && n > 0);
         if (locationIds.length === 0) {
-            $('settings-saved').textContent = 'Select at least one location.';
-            setTimeout(() => { $('settings-saved').textContent = ''; }, 3000);
+            toast('Select at least one location.', 'warn');
             return;
         }
     } else {
         locationIds = ($('set-locations') as HTMLInputElement).value
             .split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0);
     }
-    const resp = await send({
-        type: 'save-settings',
-        settings: {
-            appointmentFrom: ($('set-appt-from') as HTMLInputElement).value,
-            appointmentTo: ($('set-appt-to') as HTMLInputElement).value,
-            saleFrom: ($('set-sale-from') as HTMLInputElement).value,
-            saleTo: ($('set-sale-to') as HTMLInputElement).value,
-            locationIds,
-            keepWindowsLog: ($('set-keep-windows') as HTMLInputElement).checked,
-        },
-    });
-    if (resp?.ok) {
+    const btn = $('btn-save-settings') as HTMLButtonElement;
+    await withBusy(btn, 'Saving…', async () => {
+        const resp = await sendChecked({
+            type: 'save-settings',
+            settings: {
+                appointmentFrom: ($('set-appt-from') as HTMLInputElement).value,
+                appointmentTo: ($('set-appt-to') as HTMLInputElement).value,
+                saleFrom: ($('set-sale-from') as HTMLInputElement).value,
+                saleTo: ($('set-sale-to') as HTMLInputElement).value,
+                locationIds,
+                keepWindowsLog: ($('set-keep-windows') as HTMLInputElement).checked,
+            },
+        });
         locationPickerSig = ''; // re-render cards with the new selection
-        $('settings-saved').textContent = resp.warning ? `Saved. Note: ${resp.warning}` : 'Saved.';
-    } else {
-        $('settings-saved').textContent = `Error: ${resp?.error ?? 'unknown'}`;
-    }
-    setTimeout(() => { $('settings-saved').textContent = ''; }, 5000);
+        if (resp.warning) {
+            $('settings-saved').textContent = `Note: ${resp.warning}`;
+            setTimeout(() => { $('settings-saved').textContent = ''; }, 6000);
+            toast('Settings saved, with a note.', 'warn');
+        } else {
+            toast('Settings saved.');
+        }
+    });
 }
 
 function setRanges(fromISO: string, apptTo: string, saleTo: string): void {
@@ -783,8 +914,11 @@ async function maybeAutoExport(job: SyncJob | null): Promise<void> {
     $('export-status').textContent = 'Sync finished. Building your Excel file…';
     try {
         await downloadExcel(selection, (m) => { $('export-status').textContent = m; });
+        $('export-status').textContent = '';
+        toast('Your Excel file is downloading. 🥝');
     } catch (e: any) {
-        $('export-status').textContent = `Export failed: ${e?.message ?? e}`;
+        $('export-status').textContent = '';
+        toast(`Export failed: ${e?.message ?? e}`, 'error');
     }
 }
 
@@ -845,28 +979,67 @@ async function refreshLogs(): Promise<void> {
 
 // ---- wiring --------------------------------------------------------------------------
 
-$('btn-sync').addEventListener('click', () => void send({ type: 'start-sync', steps: { appointments: true, sales: true } }).then(refresh));
-$('btn-sync-appts').addEventListener('click', () => void send({ type: 'start-sync', steps: { appointments: true, sales: false } }).then(refresh));
-$('btn-sync-sales').addEventListener('click', () => void send({ type: 'start-sync', steps: { appointments: false, sales: true } }).then(refresh));
-$('btn-pause').addEventListener('click', () => void send({ type: 'pause' }).then(refresh));
-$('btn-resume').addEventListener('click', () => void send({ type: 'resume' }).then(refresh));
-$('btn-retry').addEventListener('click', () => void send({ type: 'resume' }).then(refresh));
-$('btn-retry-failed').addEventListener('click', () => void send({ type: 'retry-failed' }).then(refresh));
+$('btn-sync').addEventListener('click', () =>
+    void withBusy($('btn-sync') as HTMLButtonElement, 'Starting…', async () => {
+        await sendChecked({ type: 'start-sync', steps: { appointments: true, sales: true } });
+        toast('Sync started.');
+        await refresh();
+    }));
+$('btn-sync-appts').addEventListener('click', () =>
+    void withBusy($('btn-sync') as HTMLButtonElement, 'Starting…', async () => {
+        await sendChecked({ type: 'start-sync', steps: { appointments: true, sales: false } });
+        toast('Sync started, appointments only.');
+        await refresh();
+    }));
+$('btn-sync-sales').addEventListener('click', () =>
+    void withBusy($('btn-sync') as HTMLButtonElement, 'Starting…', async () => {
+        await sendChecked({ type: 'start-sync', steps: { appointments: false, sales: true } });
+        toast('Sync started, sales only.');
+        await refresh();
+    }));
+$('btn-pause').addEventListener('click', () =>
+    void withBusy($('btn-pause') as HTMLButtonElement, 'Pausing…', async () => {
+        await sendChecked({ type: 'pause' });
+        await refresh();
+    }));
+$('btn-resume').addEventListener('click', () =>
+    void withBusy($('btn-resume') as HTMLButtonElement, 'Continuing…', async () => {
+        await sendChecked({ type: 'resume' });
+        await refresh();
+    }));
+$('btn-retry').addEventListener('click', () =>
+    void withBusy($('btn-retry') as HTMLButtonElement, 'Trying again…', async () => {
+        await sendChecked({ type: 'resume' });
+        await refresh();
+    }));
+$('btn-retry-failed').addEventListener('click', () =>
+    void withBusy($('btn-retry-failed') as HTMLButtonElement, 'Trying again…', async () => {
+        await sendChecked({ type: 'retry-failed' });
+        await refresh();
+    }));
 $('btn-save-settings').addEventListener('click', () => void saveSettings());
-$('btn-clear-logs').addEventListener('click', () => void send({ type: 'clear-logs' }).then(refreshLogs));
+$('btn-clear-logs').addEventListener('click', () =>
+    void sendChecked({ type: 'clear-logs' }).then(() => {
+        toast('Log cleared.');
+        return refreshLogs();
+    }).catch(() => { /* ignore */ }));
 $('btn-clear-data').addEventListener('click', () => {
     if (confirm('Delete the local copy of all appointments and sales? You can sync again afterwards.')) {
-        void send({ type: 'clear-data' }).then(refresh);
+        void withBusy($('btn-clear-data') as HTMLButtonElement, 'Deleting…', async () => {
+            await sendChecked({ type: 'clear-data' });
+            toast('Local data deleted.');
+            await refresh();
+        });
     }
 });
 
 $('btn-check-new').addEventListener('click', () => {
-    void (async () => {
-        const state: StateSnapshot = await send({ type: 'get-state' });
+    void withBusy($('btn-check-new') as HTMLButtonElement, 'Checking…', async () => {
+        const state: StateSnapshot = await sendChecked({ type: 'get-state' });
         const today = todayISO();
         const fromAppt = state.dateRange.appointments.to ?? daysAgoISO(7);
         const fromSale = state.dateRange.sales.to ?? daysAgoISO(7);
-        await send({
+        await sendChecked({
             type: 'save-settings',
             settings: {
                 appointmentFrom: fromAppt,
@@ -875,9 +1048,10 @@ $('btn-check-new').addEventListener('click', () => {
                 saleTo: today,
             },
         });
-        await send({ type: 'start-sync', steps: { appointments: true, sales: true } });
-        void refresh();
-    })();
+        await sendChecked({ type: 'start-sync', steps: { appointments: true, sales: true } });
+        toast('Checking for new data…');
+        await refresh();
+    });
 });
 
 $('preset-90').addEventListener('click', () => setRanges(daysAgoISO(89), addDaysISO(todayISO(), 30), todayISO()));
@@ -888,20 +1062,38 @@ let exporting = false;
 $('btn-download-excel').addEventListener('click', () => {
     if (exporting) return;
     exporting = true;
-    ($('btn-download-excel') as HTMLButtonElement).disabled = true;
+    const btn = $('btn-download-excel') as HTMLButtonElement;
+    busyBtn(btn, 'Building your Excel…');
     $('export-status').textContent = 'Starting…';
     void downloadExcel(selection, (msg) => { $('export-status').textContent = msg; })
-        .catch((e) => { $('export-status').textContent = `Failed: ${e?.message ?? e}`; })
+        .then(() => {
+            $('export-status').textContent = '';
+            toast('Your Excel file is downloading. 🥝');
+        })
+        .catch((e) => {
+            $('export-status').textContent = '';
+            toast(`Failed: ${e?.message ?? e}`, 'error');
+        })
         .finally(() => {
             exporting = false;
-            ($('btn-download-excel') as HTMLButtonElement).disabled = false;
+            unbusyBtn(btn);
         });
 });
 
 $('btn-export-zip').addEventListener('click', () => {
+    const btn = $('btn-export-zip') as HTMLButtonElement;
+    busyBtn(btn, 'Building backup…');
     $('export-status').textContent = 'Starting backup…';
     void downloadZip((msg) => { $('export-status').textContent = msg; })
-        .catch((e) => { $('export-status').textContent = `Failed: ${e?.message ?? e}`; });
+        .then(() => {
+            $('export-status').textContent = '';
+            toast('Backup ZIP downloaded.');
+        })
+        .catch((e) => {
+            $('export-status').textContent = '';
+            toast(`Failed: ${e?.message ?? e}`, 'error');
+        })
+        .finally(() => unbusyBtn(btn));
 });
 
 buildRawFileButtons();
