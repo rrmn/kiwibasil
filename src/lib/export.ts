@@ -1,17 +1,19 @@
 import {
     getAllAppointments, getAllSales, getAllWindows, getStaff, getColumnPrefs,
-    getAllClients, getServiceCatalog, getCompanyInfo, getGiftCardsCatalog,
+    getAllClients, getServiceCatalog, getCompanyInfo,
 } from './db.js';
 import { getSession } from './auth.js';
+import { log } from './log.js';
 import {
     appointmentsSheet, appointmentPartsSheet, salesSheet, saleLinesSheet, transactionsSheet,
     paymentsSheet, gratuitiesSheet, refundsSheet, processedSheet, staffSheet, clientsSheet,
-    locationsSheet, giftCardsSheet, openSalesSheet, monthlySummarySheet, staffPerformanceSheet,
+    locationsSheet, giftCardsSheet, storeCreditSheet, openSalesSheet, monthlySummarySheet,
+    staffPerformanceSheet, findUnknownShapes,
     sheetToCsv, friendlyHeader, pickColumns, type Sheet,
 } from './sheets.js';
 import { buildXlsx } from './xlsx.js';
 import { buildZip, type ZipEntry } from './zip.js';
-import type { CompanyInfo, GiftCardsCatalog, ServiceCatalog } from '../types.js';
+import type { CompanyInfo, ServiceCatalog } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // Excel tab catalog (friendly layer)
@@ -28,7 +30,7 @@ export interface SheetMeta {
 export const EXCEL_SHEETS: SheetMeta[] = [
     {
         id: 'sales-report', sheetName: 'Sales Report', csvFile: 'mangomint-processed.csv',
-        description: 'One row per sale: services, retail, gift cards, tips, refunds and status, linked to appointments.',
+        description: 'One row per sale: services, retail, gift cards, store credit, tips, refunds and status, linked to appointments.',
         defaultSelected: true,
     },
     {
@@ -38,7 +40,7 @@ export const EXCEL_SHEETS: SheetMeta[] = [
     },
     {
         id: 'staff-performance', sheetName: 'Staff Performance', csvFile: 'mangomint-staff-performance.csv',
-        description: 'Revenue, tips, refunds and clients per team member, archived staff included. Payroll-ready.',
+        description: 'Revenue, gift card sales, tips, refunds and clients per team member, archived staff included. Payroll-ready.',
         defaultSelected: true,
     },
     {
@@ -63,7 +65,12 @@ export const EXCEL_SHEETS: SheetMeta[] = [
     },
     {
         id: 'gift-cards', sheetName: 'Gift Cards', csvFile: 'mangomint-gift-cards.csv',
-        description: 'Every gift card: amount sold, redeemed, remaining balance and status.',
+        description: 'Every gift card: value loaded, cash received, redemptions and live balance from MangoMint.',
+        defaultSelected: true,
+    },
+    {
+        id: 'store-credit', sheetName: 'Store Credit', csvFile: 'mangomint-store-credit.csv',
+        description: 'Client account balances: top-ups, spending, refunds to credit and remaining balance per client.',
         defaultSelected: true,
     },
     {
@@ -93,7 +100,7 @@ export const EXCEL_SHEETS: SheetMeta[] = [
     },
     {
         id: 'payments', sheetName: 'Payments', csvFile: 'mangomint-payments.csv',
-        description: 'How each sale was paid: card, cash, deposits, failures.',
+        description: 'How each sale was paid: card, cash, gift cards, store credit, deposits, failures.',
         defaultSelected: false,
     },
     {
@@ -107,8 +114,8 @@ export const EXCEL_SHEETS: SheetMeta[] = [
 const FRIENDLY_HEADERS: Record<string, string[]> = {
     'sales-report': [
         'Sale ID', 'Sale date', 'Appointment date', 'Appointment status', 'Sales channel', 'Client',
-        'Staff', 'Location', 'Service revenue', 'Retail revenue', 'Gift card sales', 'Tips', 'Net revenue',
-        'Gross revenue', 'Paid', 'Refunded', 'Status',
+        'Staff', 'Location', 'Service revenue', 'Retail revenue', 'Gift card sales', 'Store credit sales',
+        'Tips', 'Net revenue', 'Gross revenue', 'Paid', 'Refunded', 'Status',
     ],
 };
 
@@ -140,19 +147,17 @@ interface ExportContext {
     clients: any[];
     catalog: ServiceCatalog | null;
     company: CompanyInfo | null;
-    giftCatalog: GiftCardsCatalog | null;
     windows: any[];
 }
 
 async function loadContext(): Promise<ExportContext> {
-    const [staff, appts, sales, clients, catalog, company, giftCatalog, windows] = await Promise.all([
+    const [staff, appts, sales, clients, catalog, company, windows] = await Promise.all([
         getStaff(),
         getAllAppointments(),
         getAllSales(),
         getAllClients(),
         getServiceCatalog(),
         getCompanyInfo(),
-        getGiftCardsCatalog(),
         getAllWindows(),
     ]);
     return {
@@ -163,7 +168,6 @@ async function loadContext(): Promise<ExportContext> {
         clients,
         catalog: catalog ?? null,
         company: company ?? null,
-        giftCatalog: giftCatalog ?? null,
         windows,
     };
 }
@@ -177,7 +181,8 @@ function buildSheet(id: string, ctx: ExportContext): Sheet {
         case 'clients': return clientsSheet(ctx.clients, ctx.sales, ctx.appts, ctx.staffById);
         case 'staff': return staffSheet(ctx.staff, ctx.sales, ctx.appts, ctx.company);
         case 'tips': return gratuitiesSheet(ctx.sales);
-        case 'gift-cards': return giftCardsSheet(ctx.sales, ctx.giftCatalog, ctx.company);
+        case 'gift-cards': return giftCardsSheet(ctx.sales, ctx.clients, ctx.company);
+        case 'store-credit': return storeCreditSheet(ctx.sales, ctx.clients);
         case 'open-sales': return openSalesSheet(ctx.sales, ctx.company);
         case 'locations': return locationsSheet(ctx.appts, ctx.company);
         case 'refunds': return refundsSheet(ctx.sales);
@@ -287,7 +292,9 @@ function readmeRows(ctx: ExportContext, sessionCid: string, metas: SheetMeta[]):
     rows.push(
         ['', ''],
         ['Notes', 'All amounts are in the currency above. Appointment times are local to each location.'],
-        ['Notes', 'Gift card sales are listed separately and are not counted as service or retail revenue.'],
+        ['Notes', 'Gift card sales and store credit top-ups are liabilities, not earned revenue: they are listed in their own columns and never counted as service or retail revenue.'],
+        ['Notes', 'Gift card "value loaded" can exceed "cash received" when a promotion was applied. Balances are live from MangoMint at sync time.'],
+        ['Notes', 'Store credit "derived remaining" = top-ups + refunds to credit − spent, computed from the synced sales.'],
         ['', ''],
         ['Tab', 'What is inside'],
         ...metas.map((m) => [m.sheetName, m.description] as [string, string]),
@@ -298,11 +305,20 @@ function readmeRows(ctx: ExportContext, sessionCid: string, metas: SheetMeta[]):
     return rows;
 }
 
+/** MangoMint evolves: any money shape outside the verified sets becomes a visible warning. */
+async function warnUnknownShapes(ctx: ExportContext): Promise<void> {
+    const unknown = findUnknownShapes(ctx.sales);
+    if (unknown.length > 0) {
+        await log('warn', `MangoMint has new data shapes: ${unknown.join(', ')}. Tell KiwiBasil, exports may be incomplete for those.`);
+    }
+}
+
 /** The product: one clean Excel workbook with the tabs the user selected. */
 export async function downloadExcel(selectedIds: string[], onProgress?: (msg: string) => void): Promise<void> {
     const ctx = await loadContext();
     const prefs = await getColumnPrefs();
     const session = await getSession();
+    await warnUnknownShapes(ctx);
 
     const metas = EXCEL_SHEETS.filter((s) => selectedIds.includes(s.id));
     if (metas.length === 0) throw new Error('Select at least one tab.');
@@ -334,6 +350,7 @@ export async function downloadZip(onProgress?: (msg: string) => void): Promise<v
     const ctx = await loadContext();
     const prefs = await getColumnPrefs();
     const session = await getSession();
+    await warnUnknownShapes(ctx);
     const enc = new TextEncoder();
     const entries: ZipEntry[] = [];
 

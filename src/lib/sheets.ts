@@ -1,4 +1,4 @@
-import type { CompanyInfo, GiftCardsCatalog, ServiceCatalog } from '../types.js';
+import type { CompanyInfo, ServiceCatalog } from '../types.js';
 
 export type Cell = string | number | boolean | null;
 
@@ -135,6 +135,36 @@ const personName = (p: any): string | null => {
     const name = [p?.firstName ?? '', p?.lastName ?? ''].filter((s: string) => s !== '').join(' ');
     return name === '' ? null : name;
 };
+
+// ---------------------------------------------------------------------------
+// Closed shape sets — verified against live sale details (2026-09 sample,
+// ~5.6k sales). Anything outside these sets is reported, never silently
+// swallowed: MangoMint adding a money shape must surface as a warning.
+// ---------------------------------------------------------------------------
+
+const KNOWN_LINE_TYPES = new Set(['Service', 'Product', 'GiftCard', 'AccountBalance']);
+const KNOWN_PAYMENT_METHODS = new Set(['Other', 'Card', 'Cash', 'GiftCard', 'ClientAccountBalance']);
+const KNOWN_TX_TYPES = new Set(['Payment', 'Refund']);
+
+export function findUnknownShapes(salesDetails: any[]): string[] {
+    const unknown = new Set<string>();
+    for (const rec of salesDetails) {
+        const d = rec.saleData ?? {};
+        for (const l of d.lines?.list ?? []) {
+            const t = String(l?.type ?? '');
+            if (!KNOWN_LINE_TYPES.has(t)) unknown.add(`sale line type "${t}"`);
+        }
+        for (const p of d.payments?.list ?? []) {
+            const m = String(p?.paymentMethod ?? '');
+            if (!KNOWN_PAYMENT_METHODS.has(m)) unknown.add(`payment method "${m}"`);
+        }
+        for (const t of Object.values(d.saleTransactions?.byId ?? {}) as any[]) {
+            const tt = String(t?.transactionType ?? '');
+            if (!KNOWN_TX_TYPES.has(tt)) unknown.add(`transaction type "${tt}"`);
+        }
+    }
+    return [...unknown].sort();
+}
 
 // ---------------------------------------------------------------------------
 // Company/location helpers
@@ -742,6 +772,10 @@ export function paymentsSheet(salesDetails: any[]): Sheet {
     return sheet;
 }
 
+function paymentTelephone(payment: any): any {
+    return payment.merchantDisplayName ?? null;
+}
+
 export function gratuitiesSheet(salesDetails: any[]): Sheet {
     const sheet: Sheet = {
         name: 'Tips',
@@ -891,12 +925,8 @@ export function clientsSheet(
         }
         a.sales += 1;
         a.spent += num(s.total);
-        a.tips += d.gratuities?.gratuityTotal != null
-            ? num(d.gratuities.gratuityTotal)
-            : (d.gratuities?.list ?? []).reduce((sum: number, t: any) => sum + num(t.amount), 0);
-        a.refunded += (d.refunds ?? [])
-            .filter((r: any) => (r.deletedAt ?? r.deleteAt ?? null) == null)
-            .reduce((sum: number, r: any) => sum + num(r.total), 0);
+        a.tips += tipTotal(d);
+        a.refunded += refundObjectTotal(d);
         const assoc: Record<string, string> = d.associatedStaffNamesById ?? {};
         for (const n of Object.values(assoc)) if (n) a.lastStaff.add(String(n));
     }
@@ -975,7 +1005,7 @@ export function clientsSheet(
 }
 
 // ---------------------------------------------------------------------------
-// Processed report (mangomint-process.sh)
+// Shared sale-math primitives (verified field semantics, see gift card block)
 // ---------------------------------------------------------------------------
 
 export function serviceLineRevenue(line: any): number {
@@ -1001,12 +1031,10 @@ export function productLineRevenue(line: any): number {
     return v < 0 ? 0 : v;
 }
 
-export function isGiftCardLine(line: any): boolean {
-    return String(line?.type ?? '').toLowerCase().includes('gift');
-}
-
-function giftCardLineAmount(line: any): number {
-    return num(line?.customPrice ?? line?.price ?? line?.totalPrice ?? line?.amount);
+/** Cash received when a gift card was sold (line.finalPrice; differs from the
+ *  loaded value under promotions). Exact type match — verified live. */
+function giftCardCashReceived(line: any): number {
+    return num(line.finalPrice ?? line.customPrice ?? line.amount);
 }
 
 function refundObjectTotal(d: any): number {
@@ -1021,6 +1049,10 @@ function tipTotal(d: any): number {
         : (d.gratuities?.list ?? []).reduce((s: number, t: any) => s + num(t.amount), 0);
 }
 
+// ---------------------------------------------------------------------------
+// Processed report (mangomint-process.sh)
+// ---------------------------------------------------------------------------
+
 export function processedSheet(salesDetails: any[], appointments: any[], company?: CompanyInfo | null): Sheet {
     const appointmentsById = new Map<string, any>();
     for (const a of appointments) {
@@ -1032,11 +1064,12 @@ export function processedSheet(salesDetails: any[], appointments: any[], company
         name: 'Sales Report',
         headers: [
             'id', 'date_sales', 'date_appointment', 'appointment_status', 'sales_channel', 'client_name',
-            'staff_name', 'location_name', 'service_revenue', 'retail_revenue', 'gift_card_sales', 'tip_revenue', 'net_revenue',
-            'gross_revenue', 'payment_total', 'refunded_total', 'sale_status',
+            'staff_name', 'location_name', 'service_revenue', 'retail_revenue', 'gift_card_sales',
+            'account_balance_sales', 'tip_revenue', 'net_revenue', 'gross_revenue', 'payment_total',
+            'refunded_total', 'sale_status',
         ],
         rows: [],
-        moneyCols: [8, 9, 10, 11, 12, 13, 14, 15],
+        moneyCols: [8, 9, 10, 11, 12, 13, 14, 15, 16],
     };
 
     for (const rec of salesDetails) {
@@ -1080,15 +1113,18 @@ export function processedSheet(salesDetails: any[], appointments: any[], company
 
         const svc = lines.filter((l) => l.type === 'Service');
         const prd = lines.filter((l) => l.type === 'Product');
-        const gift = lines.filter(isGiftCardLine);
+        const gift = lines.filter((l) => l.type === 'GiftCard');
+        const credit = lines.filter((l) => l.type === 'AccountBalance');
         const serviceRev = svc.length === 0 ? 0 : svc.reduce((s, l) => s + serviceLineRevenue(l), 0);
         const retailRev = prd.length === 0 ? 0 : prd.reduce((s, l) => s + productLineRevenue(l), 0);
-        const giftRev = gift.length === 0 ? 0 : gift.reduce((s, l) => s + giftCardLineAmount(l), 0);
+        const giftCash = gift.length === 0 ? 0 : gift.reduce((s, l) => s + giftCardCashReceived(l), 0);
+        const creditCash = credit.length === 0 ? 0 : credit.reduce((s, l) => s + num(l.topUpAmount), 0);
 
         const tipRevenue = tipTotal(data);
 
-        // Net revenue is services + retail only: gift card sales are a liability,
-        // not earned revenue, and are listed in their own column.
+        // Net revenue is services + retail only: gift card sales and store
+        // credit top-ups are liabilities, not earned revenue — listed in
+        // their own columns so payment_total still reconciles.
         const netRevenue = serviceRev + retailRev;
         const grossRevenue = netRevenue + tipRevenue;
 
@@ -1132,7 +1168,8 @@ export function processedSheet(salesDetails: any[], appointments: any[], company
             companyLocationName(sale.locationId, company),
             moneyNum(serviceRev),
             moneyNum(retailRev),
-            moneyNum(giftRev),
+            moneyNum(giftCash),
+            moneyNum(creditCash),
             moneyNum(tipRevenue),
             moneyNum(netRevenue),
             moneyNum(grossRevenue),
@@ -1145,29 +1182,58 @@ export function processedSheet(salesDetails: any[], appointments: any[], company
 }
 
 // ---------------------------------------------------------------------------
-// Gift Cards: outstanding liability (catalog when available, else derived)
+// Gift Cards — verified against live sale details (2026-09 sample):
+//   line:    { type:'GiftCard', giftCardId, giftCardNumber, amount, finalPrice,
+//              soldByStaffId, ownerClientId, giftCardPromotionName,
+//              appliedToGiftCardBalance }
+//   payment: { paymentMethod:'GiftCard', giftCardId, giftCardNumber, amount,
+//              refundedAmount, completed, voidedAt, failedAt }
+//   saleData.associatedGiftCardsById: { [id]: { id, number, balanceAmount,
+//              emptyGiftCard, notes, promotionName, ownerClient } }
+//   saleData.associatedOwnerClientNamesById: { [clientId]: "Full Name" }
+// balanceAmount is the card's CURRENT balance (server state at fetch time):
+// the latest association per card is authoritative, no endpoint needed.
 // ---------------------------------------------------------------------------
 
 interface GiftCardAgg {
-    key: string;
+    id: string;
     number: string | null;
-    sold: number;
+    balance: number | null;        // authoritative, from associatedGiftCardsById
+    notes: string | null;
+    sold: number;                  // value loaded (line.amount)
+    received: number;              // cash charged (line.finalPrice)
+    promotion: string | null;
+    notApplied: boolean;           // a line had appliedToGiftCardBalance === false
     redeemed: number;
     redemptions: number;
     purchaseSaleId: any;
     purchaseDate: string | null;
     locationId: any;
     buyer: string | null;
+    ownerName: string | null;
+    sellerName: string | null;
     lastActivity: string | null;
 }
 
-export function aggregateGiftCards(salesDetails: any[]): GiftCardAgg[] {
-    const byKey = new Map<string, GiftCardAgg>();
-    const ensure = (key: string): GiftCardAgg => {
-        let g = byKey.get(key);
+export function aggregateGiftCards(salesDetails: any[], clients?: any[]): GiftCardAgg[] {
+    const clientNameById = new Map<string, string>();
+    for (const c of clients ?? []) {
+        if (c?.id == null) continue;
+        const nm = personName(c);
+        if (nm) clientNameById.set(String(c.id), nm);
+    }
+
+    const byId = new Map<string, GiftCardAgg>();
+    const ensure = (id: string): GiftCardAgg => {
+        let g = byId.get(id);
         if (!g) {
-            g = { key, number: null, sold: 0, redeemed: 0, redemptions: 0, purchaseSaleId: null, purchaseDate: null, locationId: null, buyer: null, lastActivity: null };
-            byKey.set(key, g);
+            g = {
+                id, number: null, balance: null, notes: null, sold: 0, received: 0,
+                promotion: null, notApplied: false, redeemed: 0, redemptions: 0,
+                purchaseSaleId: null, purchaseDate: null, locationId: null,
+                buyer: null, ownerName: null, sellerName: null, lastActivity: null,
+            };
+            byId.set(id, g);
         }
         return g;
     };
@@ -1179,115 +1245,215 @@ export function aggregateGiftCards(salesDetails: any[]): GiftCardAgg[] {
     for (const rec of salesDetails) {
         const d = rec.saleData ?? {};
         const s = d.sale ?? {};
+        const ownerNames: Record<string, string> = d.associatedOwnerClientNamesById ?? {};
+        const staffNames: Record<string, string> = d.associatedStaffNamesById ?? {};
+
+        // 1. Authoritative live balances (present on every sale touching a card).
+        for (const [id, card] of Object.entries(d.associatedGiftCardsById ?? {}) as [string, any][]) {
+            if (!card || card.id == null) continue;
+            const g = ensure(String(card.id));
+            if (typeof card.number === 'string' && card.number !== '') g.number = card.number;
+            g.balance = num(card.balanceAmount); // current state — last write wins
+            if (typeof card.notes === 'string' && card.notes !== '') g.notes = card.notes;
+            if (typeof card.promotionName === 'string' && card.promotionName !== '') g.promotion = card.promotionName;
+            if (card.ownerClient && typeof card.ownerClient === 'object') {
+                const nm = fullName(card.ownerClient);
+                if (nm !== '') g.ownerName = nm;
+            }
+        }
+
+        // 2. Sales (liability created).
         for (const line of d.lines?.list ?? []) {
-            if (!isGiftCardLine(line)) continue;
-            const rawKey = line.giftCardNumber ?? line.giftCardId ?? line.giftCard?.number ?? line.giftCard?.id;
-            const g = ensure(rawKey != null ? String(rawKey) : `sale-${s.id ?? '?'}-line-${line.id ?? '?'}`);
-            if (rawKey != null) g.number = String(rawKey);
-            g.sold += giftCardLineAmount(line);
+            if (line?.type !== 'GiftCard') continue;
+            const id = line.giftCardId != null ? String(line.giftCardId) : `sale-${s.id ?? '?'}-line-${line.id ?? '?'}`;
+            const g = ensure(id);
+            if (typeof line.giftCardNumber === 'string' && line.giftCardNumber !== '') g.number = line.giftCardNumber;
+            g.sold += num(line.amount);
+            g.received += giftCardCashReceived(line);
+            if (typeof line.giftCardPromotionName === 'string' && line.giftCardPromotionName !== '') g.promotion = line.giftCardPromotionName;
+            if (line.appliedToGiftCardBalance === false) g.notApplied = true;
+            if (g.sellerName == null && line.soldByStaffId != null) {
+                g.sellerName = staffNames[String(line.soldByStaffId)] ?? null;
+            }
             if (g.purchaseSaleId == null) {
                 g.purchaseSaleId = s.id ?? null;
                 g.purchaseDate = s.saleDate ?? null;
                 g.locationId = s.locationId ?? null;
                 const buyer = fullName(s.client ?? {});
-                g.buyer = buyer !== '' ? buyer : line.guestClientFullName ?? null;
+                g.buyer = buyer !== '' ? buyer : null;
+            }
+            if (g.ownerName == null && line.ownerClientId != null) {
+                g.ownerName = ownerNames[String(line.ownerClientId)] ?? clientNameById.get(String(line.ownerClientId)) ?? null;
             }
             touch(g, s.saleDate);
         }
+
+        // 3. Redemptions (liability consumed).
         for (const p of d.payments?.list ?? []) {
-            const method = String(p?.paymentMethod ?? p?.salePaymentType ?? '').toLowerCase();
-            if (!method.includes('gift')) continue;
-            const rawKey = p.giftCardNumber ?? p.giftCardId ?? p.cardNumber;
-            const g = ensure(rawKey != null ? String(rawKey) : `payment-${p.id ?? '?'}`);
-            if (rawKey != null && g.number == null) g.number = String(rawKey);
-            g.redeemed += num(p.amount);
+            if (p?.paymentMethod !== 'GiftCard') continue;
+            if (p.completed !== true || p.voidedAt != null || p.failedAt != null) continue;
+            const id = p.giftCardId != null ? String(p.giftCardId) : `payment-${p.id ?? '?'}`;
+            const g = ensure(id);
+            if (typeof p.giftCardNumber === 'string' && p.giftCardNumber !== '') g.number = p.giftCardNumber;
+            g.redeemed += num(p.amount) - num(p.refundedAmount);
             g.redemptions += 1;
             touch(g, s.saleDate);
         }
     }
-    return [...byKey.values()];
+    return [...byId.values()];
 }
 
-export function giftCardsSheet(salesDetails: any[], giftCatalog?: GiftCardsCatalog | null, company?: CompanyInfo | null): Sheet {
+export function giftCardsSheet(salesDetails: any[], clients: any[], company?: CompanyInfo | null): Sheet {
     const sheet: Sheet = {
         name: 'Gift Cards',
         headers: [
             'card_id', 'card_number', 'purchase_sale_id', 'purchase_date', 'location', 'buyer',
-            'amount_sold', 'amount_redeemed', 'remaining', 'redemptions', 'last_activity', 'status', 'source',
+            'owner', 'seller', 'value_loaded', 'cash_received', 'amount_redeemed', 'balance',
+            'redemptions', 'promotion', 'last_activity', 'status', 'notes', 'balance_source',
         ],
         rows: [],
-        moneyCols: [6, 7, 8],
+        moneyCols: [8, 9, 10, 11],
     };
 
-    if (giftCatalog && giftCatalog.cards.length > 0) {
-        const derived = new Map<string, GiftCardAgg>();
-        for (const g of aggregateGiftCards(salesDetails)) if (g.number != null) derived.set(g.number, g);
-        for (const c of giftCatalog.cards) {
-            const joined = c.number != null ? derived.get(c.number) : undefined;
-            const sold = c.initialAmount ?? joined?.sold ?? null;
-            const remaining = c.balance ?? (sold != null && joined ? moneyNum(sold - joined.redeemed) : null);
-            const redeemed = c.initialAmount != null && c.balance != null
-                ? moneyNum(c.initialAmount - c.balance)
-                : joined?.redeemed ?? null;
-            const status =
-                c.status ??
-                (remaining != null && remaining <= 0.005 && sold != null && sold > 0
-                    ? 'Fully Redeemed'
-                    : redeemed != null && redeemed > 0
-                        ? 'Partially Redeemed'
-                        : sold != null && sold > 0
-                            ? 'Outstanding'
-                            : 'Unknown');
-            sheet.rows.push([
-                c.id,
-                c.number,
-                joined?.purchaseSaleId ?? null,
-                joined?.purchaseDate ?? null,
-                companyLocationName(joined?.locationId, company),
-                joined?.buyer ?? null,
-                sold != null ? moneyNum(sold) : null,
-                redeemed,
-                remaining != null ? moneyNum(remaining) : null,
-                joined?.redemptions ?? null,
-                joined?.lastActivity ?? null,
-                status,
-                'mangomint',
-            ]);
-        }
-    } else {
-        for (const g of aggregateGiftCards(salesDetails)) {
-            const remaining = g.sold > 0 ? moneyNum(g.sold - g.redeemed) : null;
-            const status =
-                g.sold > 0 && remaining !== null && remaining <= 0.005
-                    ? 'Fully Redeemed'
-                    : g.redeemed > 0 && g.sold > 0
-                        ? 'Partially Redeemed'
-                        : g.sold > 0
-                            ? 'Outstanding'
-                            : 'Redemption only';
-            sheet.rows.push([
-                g.key,
-                g.number,
-                g.purchaseSaleId,
-                g.purchaseDate,
-                companyLocationName(g.locationId, company),
-                g.buyer,
-                g.sold > 0 ? moneyNum(g.sold) : null,
-                g.redeemed > 0 ? moneyNum(g.redeemed) : null,
-                remaining,
-                g.redemptions > 0 ? g.redemptions : null,
-                g.lastActivity,
-                status,
-                'derived',
-            ]);
-        }
+    for (const g of aggregateGiftCards(salesDetails, clients)) {
+        const remaining = g.balance ?? (g.sold > 0 || g.redeemed > 0 ? moneyNum(g.sold - g.redeemed) : null);
+        let status: string;
+        if (g.notApplied) status = 'Review: sale not applied to balance';
+        else if (remaining == null) status = 'Unknown';
+        else if (remaining > 0.005) status = g.redeemed > 0 ? 'Partially Redeemed' : 'Outstanding';
+        else status = 'Fully Redeemed';
+
+        sheet.rows.push([
+            g.id,
+            g.number,
+            g.purchaseSaleId,
+            g.purchaseDate,
+            companyLocationName(g.locationId, company),
+            g.buyer,
+            g.ownerName,
+            g.sellerName,
+            g.sold > 0 ? moneyNum(g.sold) : null,
+            g.received > 0 ? moneyNum(g.received) : null,
+            g.redeemed !== 0 ? moneyNum(g.redeemed) : null,
+            remaining != null ? moneyNum(remaining) : null,
+            g.redemptions > 0 ? g.redemptions : null,
+            g.promotion,
+            g.lastActivity,
+            status,
+            g.notes,
+            g.balance != null ? 'live' : remaining != null ? 'derived' : null,
+        ]);
     }
 
     sheet.rows.sort((a, b) => {
-        const ra = a[8] == null ? -1 : Number(a[8]);
-        const rb = b[8] == null ? -1 : Number(b[8]);
+        const ra = a[11] == null ? -1 : Number(a[11]);
+        const rb = b[11] == null ? -1 : Number(b[11]);
         return rb - ra; // biggest outstanding balance first
     });
+    return sheet;
+}
+
+// ---------------------------------------------------------------------------
+// Store Credit (client account balances) — verified against live sale details:
+//   line:    { type:'AccountBalance', clientAccountBalanceId, topUpAmount,
+//              soldByStaffId, appliedToClientAccountBalanceRow }
+//   payment: { paymentMethod:'ClientAccountBalance', amount, refundedAmount }
+//   refund:  transaction { transactionType:'Refund', method:'ClientAccountBalance' }
+// Payments carry no account id, so aggregation is per client (the sale's
+// client). Remaining balance is derived, and labeled as such.
+// ---------------------------------------------------------------------------
+
+export function storeCreditSheet(salesDetails: any[], clients: any[]): Sheet {
+    const clientNameById = new Map<string, string>();
+    for (const c of clients ?? []) {
+        if (c?.id == null) continue;
+        const nm = personName(c);
+        if (nm) clientNameById.set(String(c.id), nm);
+    }
+
+    interface Agg {
+        name: string | null;
+        toppedUp: number;
+        topUpCount: number;
+        consumed: number;
+        refundsToCredit: number;
+        reviewFlags: number;
+        lastActivity: string | null;
+    }
+    const byClient = new Map<string, Agg>();
+    const ensure = (id: string): Agg => {
+        let a = byClient.get(id);
+        if (!a) {
+            a = { name: clientNameById.get(id) ?? null, toppedUp: 0, topUpCount: 0, consumed: 0, refundsToCredit: 0, reviewFlags: 0, lastActivity: null };
+            byClient.set(id, a);
+        }
+        return a;
+    };
+    const touch = (a: Agg, when: any): void => {
+        const d = dateOnly(when);
+        if (d && (a.lastActivity === null || d > a.lastActivity)) a.lastActivity = d;
+    };
+
+    for (const rec of salesDetails) {
+        const d = rec.saleData ?? {};
+        const s = d.sale ?? {};
+        if (s.client?.id == null) continue;
+        const cid = String(s.client.id);
+
+        let touched = false;
+        for (const line of d.lines?.list ?? []) {
+            if (line?.type !== 'AccountBalance') continue;
+            const a = ensure(cid);
+            a.toppedUp += num(line.topUpAmount);
+            a.topUpCount += 1;
+            if (line.appliedToClientAccountBalanceRow === false) a.reviewFlags += 1;
+            touched = true;
+        }
+        for (const p of d.payments?.list ?? []) {
+            if (p?.paymentMethod !== 'ClientAccountBalance') continue;
+            if (p.completed !== true || p.voidedAt != null || p.failedAt != null) continue;
+            ensure(cid).consumed += num(p.amount) - num(p.refundedAmount);
+            touched = true;
+        }
+        for (const t of Object.values(d.saleTransactions?.byId ?? {}) as any[]) {
+            if (t?.transactionType !== 'Refund') continue;
+            if (t.method !== 'ClientAccountBalance' && t.transactionMethod !== 'ClientAccountBalance') continue;
+            ensure(cid).refundsToCredit += positive(num(t.amount));
+            touched = true;
+        }
+        if (touched) {
+            const a = ensure(cid);
+            if (a.name == null) {
+                const nm = fullName(s.client ?? {});
+                if (nm !== '') a.name = nm;
+            }
+            touch(a, s.saleDate);
+        }
+    }
+
+    const sheet: Sheet = {
+        name: 'Store Credit',
+        headers: [
+            'client_id', 'client_name', 'topped_up', 'top_up_count', 'consumed',
+            'refunds_to_credit', 'derived_remaining', 'last_activity', 'review_flags',
+        ],
+        rows: [],
+        moneyCols: [2, 4, 5, 6],
+    };
+    for (const [cid, a] of byClient) {
+        sheet.rows.push([
+            Number(cid),
+            a.name,
+            moneyNum(a.toppedUp),
+            a.topUpCount,
+            moneyNum(a.consumed),
+            moneyNum(a.refundsToCredit),
+            moneyNum(a.toppedUp + a.refundsToCredit - a.consumed),
+            a.lastActivity,
+            a.reviewFlags > 0 ? a.reviewFlags : null,
+        ]);
+    }
+    sheet.rows.sort((x, y) => Number(y[6]) - Number(x[6])); // biggest balance first
     return sheet;
 }
 
@@ -1330,7 +1496,7 @@ export function openSalesSheet(salesDetails: any[], company?: CompanyInfo | null
             companyLocationName(s.locationId, company),
             fullName(s.client ?? {}) || null,
             joinedStable(staffIds.map((id) => assoc[String(id)] ?? `Staff #${id}`)),
-            joinedStable(lines.map((l) => l.name).filter((v) => v != null && v !== '')),
+            joinedStable(lines.map((l) => l.name ?? (l.type === 'GiftCard' ? `Gift card ${l.giftCardNumber ?? ''}`.trim() : l.type === 'AccountBalance' ? 'Store credit top-up' : null)).filter((v) => v != null && v !== '')),
             toNum(s.total),
             moneyNum(paid),
             d.remainingBalance != null ? toNum(d.remainingBalance) : moneyNum(num(s.total) - paid),
@@ -1353,6 +1519,7 @@ export function monthlySummarySheet(salesDetails: any[], appts: any[]): Sheet {
         service: number;
         retail: number;
         gift: number;
+        storeCredit: number;
         tips: number;
         refunds: number;
         totalSum: number;
@@ -1364,7 +1531,7 @@ export function monthlySummarySheet(salesDetails: any[], appts: any[]): Sheet {
     const ensure = (m: string): M => {
         let g = byMonth.get(m);
         if (!g) {
-            g = { sales: 0, service: 0, retail: 0, gift: 0, tips: 0, refunds: 0, totalSum: 0, clients: new Set(), completed: 0, cancellations: 0 };
+            g = { sales: 0, service: 0, retail: 0, gift: 0, storeCredit: 0, tips: 0, refunds: 0, totalSum: 0, clients: new Set(), completed: 0, cancellations: 0 };
             byMonth.set(m, g);
         }
         return g;
@@ -1383,7 +1550,8 @@ export function monthlySummarySheet(salesDetails: any[], appts: any[]): Sheet {
         for (const l of lines) {
             if (l.type === 'Service') g.service += serviceLineRevenue(l);
             else if (l.type === 'Product') g.retail += productLineRevenue(l);
-            else if (isGiftCardLine(l)) g.gift += giftCardLineAmount(l);
+            else if (l.type === 'GiftCard') g.gift += giftCardCashReceived(l);
+            else if (l.type === 'AccountBalance') g.storeCredit += num(l.topUpAmount);
         }
         g.tips += tipTotal(d);
         g.refunds += refundObjectTotal(d);
@@ -1404,12 +1572,12 @@ export function monthlySummarySheet(salesDetails: any[], appts: any[]): Sheet {
     const sheet: Sheet = {
         name: 'Monthly Summary',
         headers: [
-            'month', 'sales_count', 'service_revenue', 'retail_revenue', 'gift_card_sales', 'tips',
-            'refunds', 'net_revenue', 'avg_ticket', 'unique_clients', 'completed_appointments',
-            'cancellations', 'net_same_month_last_year', 'yoy_pct',
+            'month', 'sales_count', 'service_revenue', 'retail_revenue', 'gift_card_sales',
+            'store_credit_sales', 'tips', 'refunds', 'net_revenue', 'avg_ticket', 'unique_clients',
+            'completed_appointments', 'cancellations', 'net_same_month_last_year', 'yoy_pct',
         ],
         rows: [],
-        moneyCols: [2, 3, 4, 5, 6, 7, 8, 12],
+        moneyCols: [2, 3, 4, 5, 6, 7, 8, 9, 13],
     };
 
     for (const month of [...byMonth.keys()].sort()) {
@@ -1423,6 +1591,7 @@ export function monthlySummarySheet(salesDetails: any[], appts: any[]): Sheet {
             moneyNum(g.service),
             moneyNum(g.retail),
             moneyNum(g.gift),
+            moneyNum(g.storeCredit),
             moneyNum(g.tips),
             moneyNum(g.refunds),
             moneyNum(net),
@@ -1456,6 +1625,7 @@ export function staffPerformanceSheet(staffResponse: any, salesDetails: any[], a
         servicesDone: number;
         serviceRev: number;
         retailRev: number;
+        giftCardSales: number;
         tips: number;
         refunds: number;
         clients: Set<string>;
@@ -1471,7 +1641,7 @@ export function staffPerformanceSheet(staffResponse: any, salesDetails: any[], a
     const ensure = (id: number): Agg => {
         let a = aggById.get(id);
         if (!a) {
-            a = { name: nameFor(id), archived: archivedIds.has(id) || (byId[String(id)]?.archived === true), servicesDone: 0, serviceRev: 0, retailRev: 0, tips: 0, refunds: 0, clients: new Set(), first: null, last: null };
+            a = { name: nameFor(id), archived: archivedIds.has(id) || (byId[String(id)]?.archived === true), servicesDone: 0, serviceRev: 0, retailRev: 0, giftCardSales: 0, tips: 0, refunds: 0, clients: new Set(), first: null, last: null };
             aggById.set(id, a);
         }
         return a;
@@ -1487,6 +1657,15 @@ export function staffPerformanceSheet(staffResponse: any, salesDetails: any[], a
         const d = rec.saleData ?? {};
         const s = d.sale ?? {};
         for (const l of d.lines?.list ?? []) {
+            if (l.type === 'GiftCard') {
+                // Gift card sales credit the seller, not a service provider.
+                if (l.soldByStaffId != null) {
+                    const a = ensure(Number(l.soldByStaffId));
+                    a.giftCardSales += giftCardCashReceived(l);
+                    touch(a, s.saleDate);
+                }
+                continue;
+            }
             if (l.staffId == null) continue;
             const a = ensure(Number(l.staffId));
             if (l.type === 'Service') a.serviceRev += serviceLineRevenue(l);
@@ -1533,10 +1712,11 @@ export function staffPerformanceSheet(staffResponse: any, salesDetails: any[], a
         name: 'Staff Performance',
         headers: [
             'staff_id', 'name', 'archived', 'locations', 'services_done', 'service_revenue',
-            'retail_revenue', 'tips', 'refunds', 'unique_clients', 'first_activity', 'last_activity',
+            'retail_revenue', 'gift_card_sales', 'tips', 'refunds', 'unique_clients',
+            'first_activity', 'last_activity',
         ],
         rows: [],
-        moneyCols: [5, 6, 7, 8],
+        moneyCols: [5, 6, 7, 8, 9],
     };
     for (const [id, a] of aggById) {
         sheet.rows.push([
@@ -1547,6 +1727,7 @@ export function staffPerformanceSheet(staffResponse: any, salesDetails: any[], a
             a.servicesDone,
             moneyNum(a.serviceRev),
             moneyNum(a.retailRev),
+            moneyNum(a.giftCardSales),
             moneyNum(a.tips),
             moneyNum(a.refunds),
             a.clients.size,
@@ -1575,10 +1756,9 @@ export function computeInsights(
     appts: any[],
     catalog?: ServiceCatalog | null,
     company?: CompanyInfo | null,
-    giftCatalog?: GiftCardsCatalog | null,
 ): Insights {
     const monthlyRows = monthlySummarySheet(salesDetails, appts).rows;
-    const monthly = monthlyRows.slice(-6).map((r) => ({ month: String(r[0]), net: Number(r[7]) || 0 }));
+    const monthly = monthlyRows.slice(-6).map((r) => ({ month: String(r[0]), net: Number(r[8]) || 0 }));
 
     const catByName = new Map<string, number>();
     const add = (name: string, v: number): void => {
@@ -1597,8 +1777,10 @@ export function computeInsights(
                 add(catName ?? 'Services', serviceLineRevenue(l));
             } else if (l.type === 'Product') {
                 add('Retail', productLineRevenue(l));
-            } else if (isGiftCardLine(l)) {
-                add('Gift cards', giftCardLineAmount(l));
+            } else if (l.type === 'GiftCard') {
+                add('Gift cards', giftCardCashReceived(l));
+            } else if (l.type === 'AccountBalance') {
+                add('Store credit', num(l.topUpAmount));
             }
         }
         add('Tips', tipTotal(d));
@@ -1607,18 +1789,13 @@ export function computeInsights(
         .map(([name, value]) => ({ name, value: moneyNum(value) }))
         .sort((a, b) => b.value - a.value);
 
+    const cards = aggregateGiftCards(salesDetails);
     let giftOutstanding: number | null = null;
-    let giftCount = 0;
-    if (giftCatalog && giftCatalog.cards.length > 0) {
-        giftCount = giftCatalog.cards.length;
-        giftOutstanding = moneyNum(giftCatalog.cards.reduce((sum, c) => sum + (c.balance ?? 0), 0));
-    } else {
-        const agg = aggregateGiftCards(salesDetails);
-        giftCount = agg.length;
-        if (agg.length > 0) {
-            giftOutstanding = moneyNum(agg.reduce((sum, g) => sum + Math.max(0, g.sold - g.redeemed), 0));
-        }
+    if (cards.length > 0) {
+        giftOutstanding = moneyNum(
+            cards.reduce((sum, g) => sum + (g.balance ?? Math.max(0, g.sold - g.redeemed)), 0),
+        );
     }
 
-    return { monthly, categories, openSales, giftOutstanding, giftCount };
+    return { monthly, categories, openSales, giftOutstanding, giftCount: cards.length };
 }

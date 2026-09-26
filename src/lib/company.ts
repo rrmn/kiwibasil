@@ -1,17 +1,9 @@
-import type { CompanyInfo, CompanyLocation, GiftCardRecord, GiftCardsCatalog, SessionInfo } from '../types.js';
+import type { CompanyInfo, CompanyLocation, SessionInfo } from '../types.js';
 import { apiJson, AuthError } from './api.js';
-import { getSettings, saveSettings, getMeta, setMeta, deleteMeta } from './db.js';
+import { getSettings, saveSettings, setMeta, deleteMeta } from './db.js';
 import { log } from './log.js';
 
 const API_MISC = 'https://app.mangomint.com/api/v1.1/company-settings/misc';
-
-// Recon candidates for a gift-card list endpoint (R1). Probed at most once a
-// week; all failures are silent and we fall back to derived gift-card data.
-const GIFTCARD_CANDIDATES = [
-    'https://app.mangomint.com/api/v1/gift-cards',
-    'https://app.mangomint.com/api/v1.1/gift-cards',
-];
-const PROBE_TTL_MS = 7 * 86400_000;
 
 function str(v: any): string | null {
     return typeof v === 'string' && v !== '' ? v : null;
@@ -134,56 +126,4 @@ async function autoIncludeLocations(info: CompanyInfo): Promise<void> {
         await setMeta('newLocations', names);
         await log('warn', `New location${missing.length > 1 ? 's' : ''} found but not included in the sales sync: ${names.join(', ')}.`);
     }
-}
-
-function normalizeGiftCards(resp: any): GiftCardRecord[] | null {
-    let list: any[] | null = null;
-    if (Array.isArray(resp)) list = resp;
-    else if (Array.isArray(resp?.idList) && resp?.byId && typeof resp.byId === 'object') list = resp.idList.map((id: any) => resp.byId[String(id)]).filter(Boolean);
-    else if (Array.isArray(resp?.giftCards)) list = resp.giftCards;
-    else if (resp?.giftCards?.byId && typeof resp.giftCards.byId === 'object') list = Object.values(resp.giftCards.byId);
-    if (!list) return null;
-    const cards: GiftCardRecord[] = [];
-    for (const c of list) {
-        if (!c || typeof c !== 'object') continue;
-        const id = c.id ?? c.giftCardId ?? c.number ?? c.cardNumber;
-        if (id == null) continue;
-        const numOrNull = (v: any): number | null => {
-            const n = Number(v);
-            return v == null || v === '' || Number.isNaN(n) ? null : n;
-        };
-        cards.push({
-            id: String(id),
-            number: str(c.number) ?? str(c.cardNumber) ?? str(c.code),
-            balance: numOrNull(c.balance ?? c.remainingBalance ?? c.currentBalance),
-            initialAmount: numOrNull(c.initialAmount ?? c.amount ?? c.value),
-            status: str(c.status),
-        });
-    }
-    return cards;
-}
-
-/** Best-effort recon for a gift-card list endpoint. Never breaks a sync. */
-export async function probeGiftCards(session: SessionInfo, features?: Record<string, boolean>): Promise<void> {
-    if (features && features.enableBalanceTrackedGiftCards === false) return;
-    const last = await getMeta<{ at: number }>('giftCardsProbe');
-    if (last && Date.now() - last.at < PROBE_TTL_MS) return;
-    await setMeta('giftCardsProbe', { at: Date.now() });
-    for (const url of GIFTCARD_CANDIDATES) {
-        try {
-            const resp = await apiJson(url, 'GET', null, session);
-            const cards = normalizeGiftCards(resp);
-            if (cards) {
-                const catalog: GiftCardsCatalog = { cards, endpoint: url, fetchedAt: Date.now() };
-                await setMeta('giftCardsCatalog', catalog);
-                await log('info', `Gift card list found: ${cards.length} card(s) with live balances.`);
-                return;
-            }
-        } catch (e) {
-            if (e instanceof AuthError && e.status === 401) throw e;
-            // 403/404/network: try the next candidate
-        }
-    }
-    // No endpoint: derived mode (from sale lines and payments) stays in charge.
-    await deleteMeta('giftCardsCatalog');
 }

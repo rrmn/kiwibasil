@@ -1,4 +1,4 @@
-import type { CompanyInfo, GiftCardsCatalog, LearnedHeaders, ServiceCatalog, Settings, SyncJob } from '../types.js';
+import type { CompanyInfo, LearnedHeaders, ServiceCatalog, Settings, SyncJob } from '../types.js';
 import { DEFAULT_SETTINGS } from '../types.js';
 
 const DB_NAME = 'mangomint-exporter';
@@ -169,10 +169,6 @@ export async function getCompanyInfo(): Promise<CompanyInfo | undefined> {
 }
 export async function saveCompanyInfo(info: CompanyInfo): Promise<void> {
     await setMeta('companyInfo', info);
-}
-
-export async function getGiftCardsCatalog(): Promise<GiftCardsCatalog | undefined> {
-    return getMeta<GiftCardsCatalog>('giftCardsCatalog');
 }
 
 export async function getJob(): Promise<SyncJob | undefined> {

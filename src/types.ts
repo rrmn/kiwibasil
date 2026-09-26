@@ -79,20 +79,6 @@ export interface CompanyInfo {
     fetchedAt: number;
 }
 
-export interface GiftCardRecord {
-    id: string;
-    number: string | null;
-    balance: number | null;
-    initialAmount: number | null;
-    status: string | null;
-}
-
-export interface GiftCardsCatalog {
-    cards: GiftCardRecord[];
-    endpoint: string;
-    fetchedAt: number;
-}
-
 // ---------------------------------------------------------------------------
 // Sync job
 // ---------------------------------------------------------------------------

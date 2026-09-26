@@ -25,14 +25,21 @@ and processed locally on your computer.
 
 ## The Excel workbook
 - READ ME: company info, currency, timezone, and what each tab contains
-- Sales Report: one row per sale (services, retail, gift cards, tips, refunds)
+- Sales Report: one row per sale (services, retail, gift cards, store credit,
+  tips, refunds, status)
 - Monthly Summary: revenue, clients and cancellations per month, with YoY
-- Staff Performance: payroll-ready per-provider totals, archived staff included
-- Appointments, Clients, Staff, Tips, Gift Cards (outstanding balances),
-  Open Sales (never closed)
+- Staff Performance: payroll-ready per-provider totals incl. gift card sales,
+  archived staff included
+- Appointments, Clients, Staff, Tips
+- Gift Cards: value loaded, cash received, redemptions and live balances
+  (balances come from MangoMint's own per-sale gift card associations)
+- Store Credit: client account balances per client (top-ups, spent, remaining)
+- Open Sales: sales that were never closed, oldest first
 - Optional: Locations, Refunds, Sale Items, Appointment Services, Payments,
   Transactions (with location-local dates)
 - Money columns are real numbers with real currency formatting.
+- Gift card sales and store credit top-ups are liabilities: they are listed in
+  their own columns and never counted as service or retail revenue.
 
 ## Notes
 - Auth is derived live from the mtSession cookie (its jti claim becomes
@@ -42,6 +49,9 @@ and processed locally on your computer.
   before storage. Non-admin accounts get a warning; everything still works.
 - Locations are picked by name in Advanced settings; newly opened locations
   join the sales sync automatically until you hand-pick.
+- Sale data shapes are verified against closed sets (line types, payment
+  methods, transaction types). If MangoMint ever adds a new money shape, the
+  activity log says so explicitly instead of silently miscounting.
 - Volatile API headers are learned by watching the real app's traffic, so the
   extension survives MangoMint deploys.
 - Bangers and Inter are bundled locally (OFL-licensed). The extension never

@@ -1,11 +1,11 @@
-import type { CompanyInfo, LogEntry, StateSnapshot, SyncJob } from '../types.js';
+import type { LogEntry, StateSnapshot, SyncJob } from '../types.js';
 import {
     EXCEL_SHEETS, RAW_FILES, WINDOWS_FILE,
     downloadSingleFile, downloadZip, downloadExcel, getSheetColumns, type ExportFileName,
 } from '../lib/export.js';
 import { friendlyHeader, computeInsights, type Insights } from '../lib/sheets.js';
 import {
-    getAllAppointments, getAllSales, getServiceCatalog, getCompanyInfo, getGiftCardsCatalog,
+    getAllAppointments, getAllSales, getServiceCatalog, getCompanyInfo,
 } from '../lib/db.js';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -292,7 +292,7 @@ function renderInsightsDom(ins: Insights, state: StateSnapshot): void {
     chips.push(statChip(
         'Gift cards outstanding',
         ins.giftOutstanding != null ? fmtMoneyCompact(ins.giftOutstanding) : '—',
-        ins.giftCount > 0 ? `${ins.giftCount} card${ins.giftCount === 1 ? '' : 's'}` : 'no gift card sales yet',
+        ins.giftCount > 0 ? `${ins.giftCount} card${ins.giftCount === 1 ? '' : 's'} · live balances` : 'no gift card sales yet',
         false,
     ));
     chips.push(statChip(
@@ -378,12 +378,11 @@ async function renderInsights(state: StateSnapshot): Promise<void> {
     if (sig === insightsSig) return;
     insightsSig = sig;
     try {
-        const [sales, appts, catalog, company, giftCatalog] = await Promise.all([
+        const [sales, appts, catalog, company] = await Promise.all([
             getAllSales(),
             getAllAppointments(),
             getServiceCatalog(),
             getCompanyInfo(),
-            getGiftCardsCatalog(),
         ]);
         try {
             const parts = new Intl.NumberFormat(undefined, {
@@ -393,7 +392,7 @@ async function renderInsights(state: StateSnapshot): Promise<void> {
             }).formatToParts(0);
             currencySymbol = parts.find((p) => p.type === 'currency')?.value ?? '$';
         } catch { /* keep $ */ }
-        renderInsightsDom(computeInsights(sales, appts, catalog ?? null, company ?? null, giftCatalog ?? null), state);
+        renderInsightsDom(computeInsights(sales, appts, catalog ?? null, company ?? null), state);
     } catch {
         /* insights are decorative — never break the page */
     }
