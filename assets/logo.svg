@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <radialGradient id="kb-flesh" cx="56" cy="72" r="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FEFCE8"/>
+      <stop offset="0.3" stop-color="#D9F99D"/>
+      <stop offset="0.66" stop-color="#84CC16"/>
+      <stop offset="1" stop-color="#4D7C0F"/>
+    </radialGradient>
+    <linearGradient id="kb-skin" x1="18" y1="28" x2="98" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#A47148"/>
+      <stop offset="1" stop-color="#5B3A1E"/>
+    </linearGradient>
+    <radialGradient id="kb-core" cx="54" cy="69" r="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#FEF3C7"/>
+    </radialGradient>
+    <linearGradient id="kb-leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#86EFAC"/>
+      <stop offset="0.5" stop-color="#22C55E"/>
+      <stop offset="1" stop-color="#15803D"/>
+    </linearGradient>
+    <clipPath id="kb-slice-clip">
+      <circle cx="56" cy="72" r="42"/>
+    </clipPath>
+    <filter id="kb-soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="1.8"/>
+    </filter>
+    <g id="kb-seed">
+      <path d="M0 -3.6C1.9 -3.6 2.3 -0.4 0 3.4C-2.3 -0.4 -1.9 -3.6 0 -3.6Z" fill="#1C1917"/>
+      <ellipse cx="-0.55" cy="-1.6" rx="0.5" ry="0.85" fill="#FFFFFF" fill-opacity="0.42"/>
+    </g>
+    <path id="kb-leaf-shape" d="M0 0C10 -14 30 -15 42 0C30 12 10 11 0 0Z"/>
+    <line id="kb-fiber" x1="56" y1="59" x2="56" y2="35"/>
+  </defs>
+
+  <!-- basil sprig (behind the rim) -->
+  <path d="M80 49Q84 44 89 42" fill="none" stroke="#15803D" stroke-width="3" stroke-linecap="round"/>
+  <g transform="translate(90 46) rotate(-12)">
+    <path d="M0 0C8 -10 21 -10 30 0C21 8 8 8 0 0Z" fill="url(#kb-leaf)" stroke="#166534" stroke-opacity="0.45" stroke-width="0.8"/>
+    <path d="M1 0C10 -1.5 20 -1.5 29 0" fill="none" stroke="#DCFCE7" stroke-opacity="0.8" stroke-width="1.2" stroke-linecap="round"/>
+  </g>
+
+  <!-- kiwi slice -->
+  <circle cx="56" cy="72" r="48" fill="url(#kb-skin)"/>
+  <circle cx="56" cy="72" r="46.3" fill="none" stroke="#3F2A14" stroke-opacity="0.35" stroke-width="1.6" stroke-dasharray="1 2.2" stroke-linecap="round"/>
+  <circle cx="56" cy="72" r="42" fill="url(#kb-flesh)"/>
+  <circle cx="56" cy="72" r="41.4" fill="none" stroke="#ECFCCB" stroke-opacity="0.55" stroke-width="1.2"/>
+
+  <!-- fibers -->
+  <g stroke="#F7FEE7" stroke-opacity="0.35" stroke-width="0.9" stroke-linecap="round">
+    <use xlink:href="#kb-fiber" transform="rotate(0 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(22.5 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(45 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(67.5 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(90 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(112.5 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(135 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(157.5 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(180 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(202.5 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(225 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(247.5 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(270 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(292.5 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(315 56 72)"/>
+    <use xlink:href="#kb-fiber" transform="rotate(337.5 56 72)"/>
+  </g>
+
+  <!-- core -->
+  <ellipse cx="56" cy="72" rx="11" ry="10" fill="url(#kb-core)"/>
+
+  <!-- seeds -->
+  <g>
+    <use xlink:href="#kb-seed" transform="rotate(0 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(30 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(60 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(90 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(120 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(150 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(180 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(210 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(240 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(270 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(300 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(330 56 72) translate(56 51)"/>
+    <use xlink:href="#kb-seed" transform="rotate(15 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(45 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(75 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(105 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(135 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(165 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(195 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(225 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(255 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(285 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(315 56 72) translate(56 55.5) scale(0.72)"/>
+    <use xlink:href="#kb-seed" transform="rotate(345 56 72) translate(56 55.5) scale(0.72)"/>
+  </g>
+
+  <!-- gloss -->
+  <path d="M22.2 59.7A36 36 0 0 1 43.7 38.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- leaf contact shadow on the flesh -->
+  <g clip-path="url(#kb-slice-clip)">
+    <use xlink:href="#kb-leaf-shape" transform="translate(88.5 46) rotate(-58)" fill="#14532D" fill-opacity="0.3" filter="url(#kb-soft)"/>
+  </g>
+
+  <!-- big basil leaf (in front) -->
+  <g transform="translate(86 42) rotate(-58)">
+    <use xlink:href="#kb-leaf-shape" fill="url(#kb-leaf)" stroke="#166534" stroke-opacity="0.45" stroke-width="0.8"/>
+    <path d="M1 0C14 -2 28 -2 41 0" fill="none" stroke="#DCFCE7" stroke-opacity="0.85" stroke-width="1.4" stroke-linecap="round"/>
+    <g fill="none" stroke="#DCFCE7" stroke-opacity="0.5" stroke-width="1" stroke-linecap="round">
+      <path d="M12 -1.2L18 -7.5"/>
+      <path d="M23 -1.4L29 -7.8"/>
+      <path d="M14 -0.6L20 5"/>
+      <path d="M25 -0.9L30.5 4.6"/>
+    </g>
+  </g>
+</svg>
