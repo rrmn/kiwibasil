@@ -1,9 +1,12 @@
-import type { LogEntry, StateSnapshot, SyncJob } from '../types.js';
+import type { CompanyInfo, LogEntry, StateSnapshot, SyncJob } from '../types.js';
 import {
     EXCEL_SHEETS, RAW_FILES, WINDOWS_FILE,
     downloadSingleFile, downloadZip, downloadExcel, getSheetColumns, type ExportFileName,
 } from '../lib/export.js';
-import { friendlyHeader } from '../lib/sheets.js';
+import { friendlyHeader, computeInsights, type Insights } from '../lib/sheets.js';
+import {
+    getAllAppointments, getAllSales, getServiceCatalog, getCompanyInfo, getGiftCardsCatalog,
+} from '../lib/db.js';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 const send = <T = any>(msg: any): Promise<T> => chrome.runtime.sendMessage(msg);
@@ -11,7 +14,7 @@ const show = (id: string): void => $(id).classList.remove('hidden');
 const hide = (id: string): void => $(id).classList.add('hidden');
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-const CIRCLE_BASE = 'flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-base font-bold ';
+const CIRCLE_BASE = 'flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full font-bangers text-xl tracking-wide ';
 const CIRCLE_OFF = 'bg-slate-100 text-slate-400';
 const CIRCLE_ON = 'bg-brand-500 text-white';
 const CIRCLE_DONE = 'bg-brand-100 text-brand-700';
@@ -96,18 +99,33 @@ function overallPercent(job: SyncJob): number {
 // Renderers
 // ---------------------------------------------------------------------------
 
+let companyRefreshTried = false;
+
 function renderConnect(state: StateSnapshot): void {
     const badge = $('session-badge');
     const connected = !!state.session && !state.session.expired;
+    const c = state.company;
 
     if (connected && state.session) {
         hide('connect-needed');
         show('connect-ok');
-        $('connect-account').textContent = `Connected to MangoMint, account ${state.session.cid}`;
+        $('connect-account').textContent = c
+            ? `Connected to ${c.companyName}`
+            : `Connected to MangoMint, account ${state.session.cid}`;
+        $('connect-account-sub').textContent = c
+            ? [c.website, c.currencyCode, `${c.locations.length} location${c.locations.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
+            : '';
         $('connect-sub').textContent = 'You are logged in. Nothing else to do here.';
-        badge.textContent = 'Connected';
+        badge.textContent = c ? c.companyName : 'Connected';
         badge.className = 'pill bg-brand-100 text-brand-700';
+        badge.title = c ? `MangoMint account ${c.cid}` : '';
         setCircle('step1-circle', 'done');
+
+        // Stale-while-revalidate: refresh company info at most once per page load.
+        if (!companyRefreshTried && !state.companyBlocked && (!c || Date.now() - c.fetchedAt > 24 * 3600_000)) {
+            companyRefreshTried = true;
+            void send({ type: 'refresh-company' });
+        }
     } else {
         show('connect-needed');
         hide('connect-ok');
@@ -117,8 +135,11 @@ function renderConnect(state: StateSnapshot): void {
         $('connect-sub').textContent = 'Log in with your MangoMint account to continue.';
         badge.textContent = 'Not connected';
         badge.className = 'pill bg-red-100 text-red-700';
+        badge.title = '';
         setCircle('step1-circle', 'on');
     }
+
+    $('admin-banner').classList.toggle('hidden', !(connected && state.companyBlocked));
 }
 
 function renderSync(state: StateSnapshot): void {
@@ -237,6 +258,145 @@ function renderSync(state: StateSnapshot): void {
     }
 
     $('tab-hint').classList.toggle('hidden', state.hasTab || !connected);
+}
+
+// ---------------------------------------------------------------------------
+// At a glance (insights computed locally from synced data)
+// ---------------------------------------------------------------------------
+
+let insightsSig = '';
+let currencySymbol = '$';
+
+function fmtMoneyCompact(v: number): string {
+    const abs = Math.abs(v);
+    if (abs >= 1000) return `${currencySymbol}${(v / 1000).toFixed(1)}k`;
+    return `${currencySymbol}${Math.round(v).toLocaleString()}`;
+}
+
+function statChip(label: string, value: string, sub: string, amber: boolean): string {
+    return (
+        `<div class="rounded-2xl border ${amber ? 'border-amber-200 bg-amber-50' : 'border-slate-200 bg-white'} p-3.5">` +
+        `<div class="text-[11px] font-medium text-slate-400">${esc(label)}</div>` +
+        `<div class="font-bangers text-2xl tracking-wide ${amber ? 'text-amber-600' : 'text-slate-900'}">${esc(value)}</div>` +
+        (sub ? `<div class="text-[10px] text-slate-400">${esc(sub)}</div>` : '') +
+        `</div>`
+    );
+}
+
+const DONUT_COLORS = ['#22c55e', '#2dd4bf', '#fb7185', '#fbbf24', '#cbd5e1'];
+
+function renderInsightsDom(ins: Insights, state: StateSnapshot): void {
+    // stat strip
+    const chips: string[] = [];
+    chips.push(statChip('Open sales', String(ins.openSales), ins.openSales > 0 ? 'never closed' : 'nothing outstanding', ins.openSales > 0));
+    chips.push(statChip(
+        'Gift cards outstanding',
+        ins.giftOutstanding != null ? fmtMoneyCompact(ins.giftOutstanding) : '—',
+        ins.giftCount > 0 ? `${ins.giftCount} card${ins.giftCount === 1 ? '' : 's'}` : 'no gift card sales yet',
+        false,
+    ));
+    chips.push(statChip(
+        'Locations',
+        state.company ? String(state.company.locations.length) : '—',
+        state.company ? 'from business settings' : 'sync as admin to load',
+        false,
+    ));
+    const syncedThrough = [state.dateRange.appointments.to, state.dateRange.sales.to].filter(Boolean).sort().pop() ?? null;
+    chips.push(statChip('Synced through', syncedThrough ? fmtDate(syncedThrough) : '—', 'newer data needs a sync', false));
+    $('stat-strip').innerHTML = chips.join('');
+
+    // bars: revenue by month
+    const barsRow = $('bars-row');
+    const barsLabels = $('bars-labels');
+    const months = ins.monthly;
+    if (months.length === 0) {
+        barsRow.innerHTML = '<div class="text-xs text-slate-400">No sales in the synced range yet.</div>';
+        barsLabels.innerHTML = '';
+        $('bars-total').textContent = '';
+    } else {
+        const max = Math.max(...months.map((m) => m.net), 1);
+        const total = months.reduce((s, m) => s + m.net, 0);
+        $('bars-total').textContent = `${fmtMoneyCompact(total)} total`;
+        barsRow.innerHTML = months
+            .map((m, i) => {
+                const h = Math.max(3, Math.round((m.net / max) * 100));
+                const last = i === months.length - 1;
+                return (
+                    `<div class="flex h-full flex-1 flex-col justify-end">` +
+                    `<div class="w-full rounded-t-lg ${last ? 'bg-brand-500 shadow-glow' : i >= months.length - 3 ? 'bg-brand-300' : 'bg-brand-200'}" ` +
+                    `style="height: ${h}%;" title="${esc(m.month)}: ${esc(fmtMoneyCompact(m.net))}"></div></div>`
+                );
+            })
+            .join('');
+        barsLabels.innerHTML = months
+            .map((m) => {
+                const label = new Date(`${m.month}-02T00:00:00`).toLocaleDateString(undefined, { month: 'short' });
+                return `<span class="flex-1 text-center">${esc(label)}</span>`;
+            })
+            .join('');
+    }
+
+    // donut: sales by category
+    const donut = $('donut');
+    const legend = $('donut-legend');
+    const cats = ins.categories;
+    const totalCat = cats.reduce((s, c) => s + c.value, 0);
+    if (totalCat <= 0) {
+        donut.innerHTML = '<circle cx="21" cy="21" r="15.9155" fill="none" stroke="#f1f5f9" stroke-width="5"></circle>';
+        legend.innerHTML = '<li class="text-slate-400">No sales yet.</li>';
+        $('donut-total').textContent = '—';
+    } else {
+        const top = cats.slice(0, 4);
+        const rest = cats.slice(4);
+        const segs = rest.length > 0 ? [...top, { name: 'Other', value: rest.reduce((s, c) => s + c.value, 0) }] : top;
+        let cum = 0;
+        const circles: string[] = ['<circle cx="21" cy="21" r="15.9155" fill="none" stroke="#f1f5f9" stroke-width="5"></circle>'];
+        const legendRows: string[] = [];
+        segs.forEach((c, i) => {
+            const pct = (c.value / totalCat) * 100;
+            const color = DONUT_COLORS[Math.min(i, DONUT_COLORS.length - 1)];
+            circles.push(
+                `<circle cx="21" cy="21" r="15.9155" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" ` +
+                `stroke-dasharray="${pct.toFixed(2)} ${(100 - pct).toFixed(2)}" stroke-dashoffset="${(25 - cum).toFixed(2)}"></circle>`,
+            );
+            legendRows.push(
+                `<li class="flex items-center gap-2"><span class="h-2.5 w-2.5 rounded-full" style="background:${color}"></span>${esc(c.name)} · ${Math.round(pct)}%</li>`,
+            );
+            cum += pct;
+        });
+        donut.innerHTML = circles.join('');
+        legend.innerHTML = legendRows.join('');
+        $('donut-total').textContent = fmtMoneyCompact(totalCat);
+    }
+}
+
+async function renderInsights(state: StateSnapshot): Promise<void> {
+    const has = state.counts.sales + state.counts.appointments > 0;
+    $('card-insights').classList.toggle('hidden', !has);
+    if (!has) return;
+    const sig = JSON.stringify([state.counts, state.lastSync?.at ?? null, state.company?.fetchedAt ?? null]);
+    if (sig === insightsSig) return;
+    insightsSig = sig;
+    try {
+        const [sales, appts, catalog, company, giftCatalog] = await Promise.all([
+            getAllSales(),
+            getAllAppointments(),
+            getServiceCatalog(),
+            getCompanyInfo(),
+            getGiftCardsCatalog(),
+        ]);
+        try {
+            const parts = new Intl.NumberFormat(undefined, {
+                style: 'currency',
+                currency: company?.currencyCode ?? 'USD',
+                currencyDisplay: 'narrowSymbol',
+            }).formatToParts(0);
+            currencySymbol = parts.find((p) => p.type === 'currency')?.value ?? '$';
+        } catch { /* keep $ */ }
+        renderInsightsDom(computeInsights(sales, appts, catalog ?? null, company ?? null, giftCatalog ?? null), state);
+    } catch {
+        /* insights are decorative — never break the page */
+    }
 }
 
 // ---- sheet picker -----------------------------------------------------------
@@ -449,6 +609,7 @@ $('import-file').addEventListener('change', async () => {
         if (resp.sales) bits.push(`${resp.sales.toLocaleString()} sales`);
         if (resp.clients) bits.push(`${resp.clients.toLocaleString()} clients`);
         if (resp.staff) bits.push('staff list');
+        if (resp.company) bits.push('company info');
         $('import-status').textContent = bits.length > 0 ? `Imported ${bits.join(', ')}.` : 'Nothing importable found in those files.';
         void refresh();
     } catch (e: any) {
@@ -459,6 +620,86 @@ $('import-file').addEventListener('change', async () => {
 // ---- settings -----------------------------------------------------------------
 
 let settingsLoaded = false;
+let locationPickerSig = '';
+let locationCardsActive = false;
+
+function renderLocationPicker(state: StateSnapshot): void {
+    const sig = JSON.stringify([state.company?.fetchedAt ?? null, state.settings.locationIds, state.newLocations]);
+    if (sig === locationPickerSig) return;
+    locationPickerSig = sig;
+
+    const cards = $('location-cards');
+    const input = $('set-locations');
+    const hint = $('location-names-hint');
+    const newHint = $('location-new-hint');
+    const company = state.company;
+
+    if (state.newLocations.length > 0) {
+        newHint.textContent = `New location${state.newLocations.length === 1 ? '' : 's'} not included in the sales sync: ${state.newLocations.join(', ')}. Tick above to include.`;
+        newHint.classList.remove('hidden');
+        newHint.classList.add('block');
+    } else {
+        newHint.classList.add('hidden');
+        newHint.classList.remove('block');
+    }
+
+    if (!company || company.locations.length === 0) {
+        locationCardsActive = false;
+        cards.innerHTML = '';
+        input.classList.remove('hidden');
+        hint.textContent = 'Location names appear here after the first sync.';
+        void (async () => {
+            try {
+                const appts = await getAllAppointments();
+                const names = new Map<string, string | null>();
+                for (const a of appts) {
+                    if (a?.locationId == null) continue;
+                    const key = String(a.locationId);
+                    if (!names.has(key)) names.set(key, a.locationName ?? a.location?.name ?? null);
+                    else if (names.get(key) == null) names.set(key, a.locationName ?? a.location?.name ?? null);
+                }
+                if (names.size > 0) {
+                    hint.textContent = 'Your locations: ' +
+                        [...names.entries()].sort((x, y) => Number(x[0]) - Number(y[0])).map(([id, n]) => `${id}${n ? ` = "${n}"` : ''}`).join(', ');
+                }
+            } catch { /* non-critical */ }
+        })();
+        return;
+    }
+
+    locationCardsActive = true;
+    input.classList.add('hidden');
+    hint.textContent = 'From your MangoMint business settings. New locations are added automatically until you change this.';
+    cards.innerHTML = '';
+
+    const selected = new Set(state.settings.locationIds);
+    const renderCard = (id: number, name: string, sub: string, closed: boolean): void => {
+        const label = document.createElement('label');
+        label.className =
+            'flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3 transition-all hover:border-brand-400 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50/60';
+        label.innerHTML =
+            `<input type="checkbox" data-location="${id}" class="mt-0.5 h-4 w-4 accent-brand-500"${selected.has(id) ? ' checked' : ''} />` +
+            `<span class="min-w-0 flex-1">` +
+            `<span class="block text-xs font-semibold text-slate-900">${esc(name)}${closed ? ' <span class="font-normal text-amber-600">(closed)</span>' : ''}</span>` +
+            (sub ? `<span class="block text-[11px] font-normal text-slate-400">${esc(sub)}</span>` : '') +
+            `</span>`;
+        cards.appendChild(label);
+    };
+
+    for (const loc of company.locations) {
+        const sub = [
+            [loc.addressLine1, loc.city, loc.state].filter(Boolean).join(', '),
+            loc.timezone,
+        ].filter(Boolean).join(' · ');
+        renderCard(loc.id, loc.name ?? `Location ${loc.id}`, sub, false);
+    }
+    // Selected IDs that are no longer in business settings (closed locations) stay visible and checked.
+    for (const id of state.settings.locationIds) {
+        if (company.locations.some((l) => l.id === id)) continue;
+        renderCard(id, `Location ${id}`, 'No longer in your MangoMint business settings. History is still synced.', true);
+    }
+}
+
 function fillSettings(state: StateSnapshot): void {
     const s = state.settings;
     if (!settingsLoaded) {
@@ -470,32 +711,25 @@ function fillSettings(state: StateSnapshot): void {
         ($('set-locations') as HTMLInputElement).value = s.locationIds.join(', ');
         ($('set-keep-windows') as HTMLInputElement).checked = s.keepWindowsLog;
     }
-    // Location names hint (recomputed as data grows).
-    void import('../lib/export.js').then(async ({ }) => {
-        try {
-            const { getAllAppointments } = await import('../lib/db.js');
-            const appts = await getAllAppointments();
-            const names = new Map<string, string | null>();
-            for (const a of appts) {
-                if (a?.locationId == null) continue;
-                const key = String(a.locationId);
-                if (!names.has(key)) names.set(key, a.locationName ?? a.location?.name ?? null);
-                else if (names.get(key) == null) names.set(key, a.locationName ?? a.location?.name ?? null);
-            }
-            const hint = $('location-names-hint');
-            if (names.size > 0) {
-                hint.textContent = 'Your locations: ' +
-                    [...names.entries()].sort((x, y) => Number(x[0]) - Number(y[0])).map(([id, n]) => `${id}${n ? ` = "${n}"` : ''}`).join(', ');
-            } else {
-                hint.textContent = 'Location names appear here after the first sync.';
-            }
-        } catch { /* non-critical */ }
-    });
+    renderLocationPicker(state);
 }
 
 async function saveSettings(): Promise<void> {
-    const locationIds = ($('set-locations') as HTMLInputElement).value
-        .split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0);
+    let locationIds: number[];
+    if (locationCardsActive) {
+        locationIds = [...document.querySelectorAll<HTMLInputElement>('input[data-location]')]
+            .filter((c) => c.checked)
+            .map((c) => Number(c.dataset.location))
+            .filter((n) => Number.isInteger(n) && n > 0);
+        if (locationIds.length === 0) {
+            $('settings-saved').textContent = 'Select at least one location.';
+            setTimeout(() => { $('settings-saved').textContent = ''; }, 3000);
+            return;
+        }
+    } else {
+        locationIds = ($('set-locations') as HTMLInputElement).value
+            .split(',').map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0);
+    }
     const resp = await send({
         type: 'save-settings',
         settings: {
@@ -507,8 +741,13 @@ async function saveSettings(): Promise<void> {
             keepWindowsLog: ($('set-keep-windows') as HTMLInputElement).checked,
         },
     });
-    $('settings-saved').textContent = resp?.ok ? 'Saved.' : `Error: ${resp?.error ?? 'unknown'}`;
-    setTimeout(() => { $('settings-saved').textContent = ''; }, 3000);
+    if (resp?.ok) {
+        locationPickerSig = ''; // re-render cards with the new selection
+        $('settings-saved').textContent = resp.warning ? `Saved. Note: ${resp.warning}` : 'Saved.';
+    } else {
+        $('settings-saved').textContent = `Error: ${resp?.error ?? 'unknown'}`;
+    }
+    setTimeout(() => { $('settings-saved').textContent = ''; }, 5000);
 }
 
 function setRanges(fromISO: string, apptTo: string, saleTo: string): void {
@@ -565,6 +804,7 @@ function render(state: StateSnapshot): void {
     columnPrefs = state.columnPrefs ?? {};
     renderSheetList(state);
     fillSettings(state);
+    void renderInsights(state);
 
     const hasData = state.counts.appointments + state.counts.sales + state.counts.clients > 0;
     setCircle('step3-circle', hasData ? 'on' : 'off');

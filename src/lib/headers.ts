@@ -10,7 +10,7 @@ export const FALLBACK_API_FLAGS =
     'SeatPricingAware,ManualPaymentReversalAware,TXBackedRefundAware,AdditionalPayrollAccountPricingAware,' +
     'FormSaveAndContinue,SubscriptionCreditsAware,OffersAware,SaleLineUuidAware,ClientAccountBalanceMembershipAware,' +
     'RefundsInSaleList,GroupBookingAware,CreateEmptySaleSrcAware,RefundsAware,WebChatAware,SaleFeesAware,' +
-    'BookableByAgentInternalAware,GroupServicesAware';
+    'BookableByAgentInternalAware,GroupServicesAware,GuidanceValidationErrorsAware';
 export const FALLBACK_APP_INSTANCE_ID = '3195b06f-5179-4c33-9671-94ee23c0847a';
 
 export function buildHeaders(session: SessionInfo, learned: LearnedHeaders | null, jsonBody: boolean): Record<string, string> {

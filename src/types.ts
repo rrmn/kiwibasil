@@ -20,6 +20,7 @@ export interface Settings {
     saleFrom: string;             // YYYY-MM-DD
     saleTo: string;               // YYYY-MM-DD (inclusive)
     locationIds: number[];
+    locationsCustomized: boolean; // false → auto-include newly discovered locations
     preferredWindowDays: number;  // internal, 366
     salesWindowDays: number;      // internal, 30
     keepWindowsLog: boolean;      // debug: keep raw appointment window responses
@@ -32,11 +33,69 @@ export const DEFAULT_SETTINGS: Settings = {
     saleFrom: '2017-01-01',
     saleTo: '2030-01-01',
     locationIds: [1],
+    locationsCustomized: false,
     preferredWindowDays: 366,
     salesWindowDays: 30,
     keepWindowsLog: false,
     transport: 'auto',
 };
+
+// ---------------------------------------------------------------------------
+// Company info (pruned from /api/v1.1/company-settings/misc)
+// ---------------------------------------------------------------------------
+
+export interface CompanyLocation {
+    id: number;
+    name: string | null;
+    bookingAppAlias: string | null;
+    addressLine1: string | null;
+    addressLine2: string | null;
+    city: string | null;
+    state: string | null;
+    zip: string | null;
+    country: string | null;
+    phone: string | null;
+    email: string | null;
+    timezone: string | null;
+    serviceTaxPct: string | null;
+    productTaxPct: string | null;
+    virtual: boolean;
+    createdAt: string | null;
+}
+
+export interface CompanyInfo {
+    cid: number;
+    companyName: string;
+    website: string | null;
+    countryCode: string | null;
+    currencyCode: string | null;
+    timezone: string | null; // company-level default
+    locations: CompanyLocation[];
+    staffIdsByLocationId: Record<string, number[]>;
+    phoneNumbers: Array<{ number: string; tollFree: boolean; locationIds: number[] }>;
+    features: Record<string, boolean>;
+    otherPaymentSubMethods: string[];
+    saleTipPercents: string[];
+    fetchedAt: number;
+}
+
+export interface GiftCardRecord {
+    id: string;
+    number: string | null;
+    balance: number | null;
+    initialAmount: number | null;
+    status: string | null;
+}
+
+export interface GiftCardsCatalog {
+    cards: GiftCardRecord[];
+    endpoint: string;
+    fetchedAt: number;
+}
+
+// ---------------------------------------------------------------------------
+// Sync job
+// ---------------------------------------------------------------------------
 
 export type JobPhase = 'staff' | 'appointments' | 'sales-index' | 'sales-details' | 'clients' | 'done';
 export type JobStatus = 'running' | 'paused' | 'done' | 'error';
@@ -110,4 +169,7 @@ export interface StateSnapshot {
     dateRange: { appointments: { from: string | null; to: string | null }; sales: { from: string | null; to: string | null } };
     columnPrefs: Record<string, string[]>;
     lastSync: { at: string; steps: { appointments: boolean; sales: boolean } } | null;
+    company: CompanyInfo | null;
+    companyBlocked: boolean;   // non-admin account: company-settings/misc refused
+    newLocations: string[];    // discovered locations the user has not included
 }

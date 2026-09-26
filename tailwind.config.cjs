@@ -4,7 +4,8 @@ module.exports = {
     theme: {
         extend: {
             fontFamily: {
-                sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
+                sans: ['"Inter Variable"', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif'],
+                bangers: ['Bangers', 'cursive'],
             },
             colors: {
                 brand: {
@@ -15,6 +16,7 @@ module.exports = {
             boxShadow: {
                 soft: '0 8px 30px rgba(0, 0, 0, 0.04)',
                 glow: '0 20px 40px -10px rgba(34, 197, 94, 0.25)',
+                pink: '0 20px 45px -12px rgba(244, 114, 182, 0.22)',
             },
             keyframes: {
                 blob: {

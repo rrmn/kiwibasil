@@ -19,14 +19,19 @@ function escapeXml(s: string): string {
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
         // Strip characters that are illegal in XML 1.0 (common cause of "repair" prompts).
         // eslint-disable-next-line no-control-regex
         .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '');
 }
 
+const STYLE_DEFAULT = 0;
+const STYLE_HEADER = 1;
+const STYLE_MONEY = 2;
+
 function cellXml(ref: string, v: Cell, style?: number): string {
     if (v === null || v === undefined || v === '') return '';
-    const s = style != null ? ` s="${style}"` : '';
+    const s = style != null && style !== STYLE_DEFAULT ? ` s="${style}"` : '';
     if (typeof v === 'number') {
         if (!Number.isFinite(v)) return '';
         return `<c r="${ref}"${s}><v>${v}</v></c>`;
@@ -39,6 +44,7 @@ function cellXml(ref: string, v: Cell, style?: number): string {
 
 function sheetXml(sheet: Sheet): string {
     const colCount = sheet.headers.length;
+    const money = new Set(sheet.moneyCols ?? []);
 
     // Estimate column widths from the header + first 300 rows.
     const widths = sheet.headers.map((h, i) => {
@@ -69,7 +75,7 @@ function sheetXml(sheet: Sheet): string {
 
     parts.push('<row r="1">');
     sheet.headers.forEach((h, i) => {
-        parts.push(cellXml(`${colLetter(i)}1`, h, 1));
+        parts.push(cellXml(`${colLetter(i)}1`, h, STYLE_HEADER));
     });
     parts.push('</row>');
 
@@ -78,7 +84,7 @@ function sheetXml(sheet: Sheet): string {
         parts.push(`<row r="${rn}">`);
         const row = sheet.rows[r];
         for (let i = 0; i < row.length; i++) {
-            parts.push(cellXml(`${colLetter(i)}${rn}`, row[i]));
+            parts.push(cellXml(`${colLetter(i)}${rn}`, row[i], money.has(i) ? STYLE_MONEY : undefined));
         }
         parts.push('</row>');
     }
@@ -96,9 +102,31 @@ function sanitizeSheetName(name: string): string {
     return (cleaned || 'Sheet').slice(0, 31);
 }
 
-export function buildXlsx(sheets: Sheet[]): Uint8Array {
+/** "$"#,##0.00 style format code derived from an ISO currency code. */
+function currencyFormatCode(currencyCode: string | null | undefined): string {
+    if (!currencyCode) return '#,##0.00';
+    try {
+        const parts = new Intl.NumberFormat(undefined, {
+            style: 'currency',
+            currency: currencyCode,
+            currencyDisplay: 'narrowSymbol',
+        }).formatToParts(0);
+        const symbol = parts.find((p) => p.type === 'currency')?.value;
+        if (symbol) return `&quot;${escapeXml(symbol)}&quot;#,##0.00`;
+    } catch {
+        /* unknown currency code */
+    }
+    return '#,##0.00';
+}
+
+export interface XlsxOptions {
+    currencyCode?: string | null;
+}
+
+export function buildXlsx(sheets: Sheet[], opts?: XlsxOptions): Uint8Array {
     const enc = new TextEncoder();
     const names = sheets.map((s) => sanitizeSheetName(s.name));
+    const moneyFormat = currencyFormatCode(opts?.currencyCode);
 
     const contentTypes =
         XML_HDR +
@@ -146,6 +174,7 @@ export function buildXlsx(sheets: Sheet[]): Uint8Array {
     const styles =
         XML_HDR +
         '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+        `<numFmts count="1"><numFmt numFmtId="164" formatCode="${moneyFormat}"/></numFmts>` +
         '<fonts count="2">' +
         '<font><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/></font>' +
         '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font>' +
@@ -157,9 +186,10 @@ export function buildXlsx(sheets: Sheet[]): Uint8Array {
         '</fills>' +
         '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-        '<cellXfs count="2">' +
+        '<cellXfs count="3">' +
         '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
         '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>' +
+        '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>' +
         '</cellXfs>' +
         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
         '</styleSheet>';

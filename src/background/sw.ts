@@ -1,14 +1,16 @@
 import { getSession, sessionExpiryDays } from '../lib/auth.js';
 import { registerHeaderCapture } from '../lib/headers.js';
 import {
-    getSettings, saveSettings, getJob, getMeta, setMeta, count, getLearnedHeaders,
+    getSettings, saveSettings, getJob, getMeta, setMeta, deleteMeta, count, getLearnedHeaders,
     clearAllData, getAppointmentDateRange, getSaleDateRange, getColumnPrefs, saveColumnPrefs,
     getStaff, setStaff, putClients, putAppointmentsMerged, putSale, normalizeAppointmentForStorage,
+    getCompanyInfo, saveCompanyInfo,
 } from '../lib/db.js';
 import { getLogs, clearLogs, log } from '../lib/log.js';
 import { apiJson, hasMangomintTab } from '../lib/api.js';
 import { todayLocalISO, addDaysISO, daysAgoISO, minISO, maxISO } from '../lib/dates.js';
 import { parseBackupFiles } from '../lib/backup.js';
+import { refreshCompanyInfo } from '../lib/company.js';
 import * as jobs from './jobs.js';
 import type { Settings, StateSnapshot } from '../types.js';
 
@@ -60,7 +62,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 async function getState(): Promise<StateSnapshot> {
-    const [session, settings, job, apptCount, saleCount, clientCount, windowCount, learned, hasTab, apptRange, saleRange, columnPrefs, lastSync] =
+    const [session, settings, job, apptCount, saleCount, clientCount, windowCount, learned, hasTab, apptRange, saleRange, columnPrefs, lastSync, company, companyBlocked, newLocations] =
         await Promise.all([
             getSession(),
             getSettings(),
@@ -75,6 +77,9 @@ async function getState(): Promise<StateSnapshot> {
             getSaleDateRange(),
             getColumnPrefs(),
             getMeta('lastSync'),
+            getCompanyInfo(),
+            getMeta('companyBlocked'),
+            getMeta('newLocations'),
         ]);
     return {
         ok: true,
@@ -90,6 +95,9 @@ async function getState(): Promise<StateSnapshot> {
         dateRange: { appointments: apptRange, sales: saleRange },
         columnPrefs,
         lastSync: (lastSync as StateSnapshot['lastSync']) ?? null,
+        company: company ?? null,
+        companyBlocked: !!companyBlocked,
+        newLocations: (newLocations as string[] | undefined) ?? [],
     };
 }
 
@@ -108,7 +116,7 @@ function validateSettings(s: Partial<Settings>): Settings {
         validateRange(s.saleFrom ?? '', s.saleTo ?? '', 'Sales');
     }
     if (s.locationIds !== undefined && (!Array.isArray(s.locationIds) || s.locationIds.length === 0 || !s.locationIds.every((n) => Number.isInteger(n) && n > 0))) {
-        throw new Error('Location IDs must be a comma-separated list of numbers, e.g. 1 or 1, 2.');
+        throw new Error('Select at least one location.');
     }
     return { ...s } as Settings;
 }
@@ -126,6 +134,12 @@ async function importBackup(filesPayload: Array<{ name: string; base64: string }
     if (data.staff) {
         await setStaff(data.staff);
         staffImported = true;
+    }
+
+    let companyImported = false;
+    if (data.company && typeof data.company.companyName === 'string') {
+        await saveCompanyInfo(data.company);
+        companyImported = true;
     }
 
     const clientRecs = data.clients
@@ -154,6 +168,7 @@ async function importBackup(filesPayload: Array<{ name: string; base64: string }
     const result = {
         files: data.fileNames.length,
         staff: staffImported,
+        company: companyImported,
         clients: clientRecs.length,
         appointments: apptRecs.length,
         sales: salesImported,
@@ -161,7 +176,7 @@ async function importBackup(filesPayload: Array<{ name: string; base64: string }
     await log(
         'info',
         `Backup imported: ${result.appointments} appointments, ${result.sales} sales, ${result.clients} clients` +
-        `${staffImported ? ', staff list' : ''}.`,
+        `${staffImported ? ', staff list' : ''}${companyImported ? ', company info' : ''}.`,
     );
     return { ok: true, ...result };
 }
@@ -191,15 +206,31 @@ async function handleMessage(msg: any): Promise<any> {
             const today = todayLocalISO();
             const tomorrow = addDaysISO(today, 1);
             const current = await getSettings();
-            const merged = { ...current, ...validateSettings(msg.settings ?? {}) };
+            const requested = validateSettings(msg.settings ?? {});
+            const merged = { ...current, ...requested };
             merged.appointmentFrom = minISO(maxISO(merged.appointmentFrom, MIN_DATE), tomorrow);
             merged.appointmentTo = minISO(maxISO(merged.appointmentTo, MIN_DATE), tomorrow);
             merged.saleFrom = minISO(maxISO(merged.saleFrom, MIN_DATE), today);
             merged.saleTo = minISO(maxISO(merged.saleTo, MIN_DATE), today);
             if (merged.appointmentFrom > merged.appointmentTo) throw new Error('Appointments: "from" must not be after "to".');
             if (merged.saleFrom > merged.saleTo) throw new Error('Sales: "from" must not be after "to".');
+
+            let warning: string | undefined;
+            if (requested.locationIds !== undefined) {
+                // A hand-pick ends the auto-include of newly opened locations.
+                merged.locationsCustomized = true;
+                await deleteMeta('newLocations');
+                const company = await getCompanyInfo();
+                if (company) {
+                    const known = new Set(company.locations.map((l) => l.id));
+                    const unknown = merged.locationIds.filter((id) => !known.has(id));
+                    if (unknown.length > 0) {
+                        warning = `Location ${unknown.join(', ')} is not in your MangoMint business settings (closed location?). Sales there are still synced.`;
+                    }
+                }
+            }
             await saveSettings(merged);
-            return { ok: true, settings: merged };
+            return { ok: true, settings: merged, warning };
         }
 
         case 'save-column-prefs': {
@@ -218,6 +249,20 @@ async function handleMessage(msg: any): Promise<any> {
             const files = msg.files;
             if (!Array.isArray(files) || files.length === 0) throw new Error('No files provided.');
             return importBackup(files);
+        }
+
+        case 'refresh-company': {
+            const session = await getSession();
+            if (!session) return { ok: false, error: 'Not logged in.' };
+            try {
+                const r = await refreshCompanyInfo(session);
+                if (r.blocked) {
+                    await log('warn', 'This MangoMint account is not an admin, so company details and locations could not be loaded.');
+                }
+                return { ok: true, blocked: !!r.blocked };
+            } catch (e) {
+                return { ok: false, error: String((e as Error)?.message ?? e) };
+            }
         }
 
         case 'start-sync':

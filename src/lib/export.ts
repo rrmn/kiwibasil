@@ -1,16 +1,17 @@
 import {
     getAllAppointments, getAllSales, getAllWindows, getStaff, getColumnPrefs,
-    getAllClients, getServiceCatalog,
+    getAllClients, getServiceCatalog, getCompanyInfo, getGiftCardsCatalog,
 } from './db.js';
 import { getSession } from './auth.js';
 import {
     appointmentsSheet, appointmentPartsSheet, salesSheet, saleLinesSheet, transactionsSheet,
     paymentsSheet, gratuitiesSheet, refundsSheet, processedSheet, staffSheet, clientsSheet,
-    locationsSheet, sheetToCsv, friendlyHeader, pickColumns, type Sheet,
+    locationsSheet, giftCardsSheet, openSalesSheet, monthlySummarySheet, staffPerformanceSheet,
+    sheetToCsv, friendlyHeader, pickColumns, type Sheet,
 } from './sheets.js';
 import { buildXlsx } from './xlsx.js';
 import { buildZip, type ZipEntry } from './zip.js';
-import type { ServiceCatalog } from '../types.js';
+import type { CompanyInfo, GiftCardsCatalog, ServiceCatalog } from '../types.js';
 
 // ---------------------------------------------------------------------------
 // Excel tab catalog (friendly layer)
@@ -27,7 +28,17 @@ export interface SheetMeta {
 export const EXCEL_SHEETS: SheetMeta[] = [
     {
         id: 'sales-report', sheetName: 'Sales Report', csvFile: 'mangomint-processed.csv',
-        description: 'One row per sale: services, retail, tips, refunds and status, linked to appointments.',
+        description: 'One row per sale: services, retail, gift cards, tips, refunds and status, linked to appointments.',
+        defaultSelected: true,
+    },
+    {
+        id: 'monthly-summary', sheetName: 'Monthly Summary', csvFile: 'mangomint-monthly-summary.csv',
+        description: 'One row per month: revenue, tips, refunds, clients, cancellations and year-over-year.',
+        defaultSelected: true,
+    },
+    {
+        id: 'staff-performance', sheetName: 'Staff Performance', csvFile: 'mangomint-staff-performance.csv',
+        description: 'Revenue, tips, refunds and clients per team member, archived staff included. Payroll-ready.',
         defaultSelected: true,
     },
     {
@@ -51,8 +62,18 @@ export const EXCEL_SHEETS: SheetMeta[] = [
         defaultSelected: true,
     },
     {
+        id: 'gift-cards', sheetName: 'Gift Cards', csvFile: 'mangomint-gift-cards.csv',
+        description: 'Every gift card: amount sold, redeemed, remaining balance and status.',
+        defaultSelected: true,
+    },
+    {
+        id: 'open-sales', sheetName: 'Open Sales', csvFile: 'mangomint-open-sales.csv',
+        description: 'Sales that were never closed: who, what, and how much is still owed.',
+        defaultSelected: true,
+    },
+    {
         id: 'locations', sheetName: 'Locations', csvFile: 'mangomint-locations.csv',
-        description: 'Your locations with names, recovered from appointment data.',
+        description: 'Your locations with address, timezone, taxes and appointment stats.',
         defaultSelected: false,
     },
     {
@@ -86,8 +107,8 @@ export const EXCEL_SHEETS: SheetMeta[] = [
 const FRIENDLY_HEADERS: Record<string, string[]> = {
     'sales-report': [
         'Sale ID', 'Sale date', 'Appointment date', 'Appointment status', 'Sales channel', 'Client',
-        'Staff', 'Service revenue', 'Retail revenue', 'Tips', 'Net revenue', 'Gross revenue',
-        'Paid', 'Refunded', 'Status',
+        'Staff', 'Location', 'Service revenue', 'Retail revenue', 'Gift card sales', 'Tips', 'Net revenue',
+        'Gross revenue', 'Paid', 'Refunded', 'Status',
     ],
 };
 
@@ -97,6 +118,7 @@ const FRIENDLY_HEADERS: Record<string, string[]> = {
 
 export const RAW_FILES = [
     'mangomint-staff.json',
+    'mangomint-company.json',
     'mangomint-clients.jsonl',
     'mangomint-appointments.details.jsonl',
     'mangomint-sale-details.jsonl',
@@ -117,34 +139,52 @@ interface ExportContext {
     sales: any[];
     clients: any[];
     catalog: ServiceCatalog | null;
+    company: CompanyInfo | null;
+    giftCatalog: GiftCardsCatalog | null;
     windows: any[];
 }
 
 async function loadContext(): Promise<ExportContext> {
-    const [staff, appts, sales, clients, catalog, windows] = await Promise.all([
+    const [staff, appts, sales, clients, catalog, company, giftCatalog, windows] = await Promise.all([
         getStaff(),
         getAllAppointments(),
         getAllSales(),
         getAllClients(),
         getServiceCatalog(),
+        getCompanyInfo(),
+        getGiftCardsCatalog(),
         getAllWindows(),
     ]);
-    return { staff, staffById: staff?.staffById ?? {}, appts, sales, clients, catalog: catalog ?? null, windows };
+    return {
+        staff,
+        staffById: staff?.staffById ?? {},
+        appts,
+        sales,
+        clients,
+        catalog: catalog ?? null,
+        company: company ?? null,
+        giftCatalog: giftCatalog ?? null,
+        windows,
+    };
 }
 
 function buildSheet(id: string, ctx: ExportContext): Sheet {
     switch (id) {
-        case 'sales-report': return processedSheet(ctx.sales, ctx.appts);
+        case 'sales-report': return processedSheet(ctx.sales, ctx.appts, ctx.company);
+        case 'monthly-summary': return monthlySummarySheet(ctx.sales, ctx.appts);
+        case 'staff-performance': return staffPerformanceSheet(ctx.staff, ctx.sales, ctx.appts, ctx.company);
         case 'appointments': return appointmentsSheet(ctx.appts, ctx.staffById, ctx.catalog);
         case 'clients': return clientsSheet(ctx.clients, ctx.sales, ctx.appts, ctx.staffById);
-        case 'staff': return staffSheet(ctx.staff, ctx.sales, ctx.appts);
+        case 'staff': return staffSheet(ctx.staff, ctx.sales, ctx.appts, ctx.company);
         case 'tips': return gratuitiesSheet(ctx.sales);
-        case 'locations': return locationsSheet(ctx.appts);
+        case 'gift-cards': return giftCardsSheet(ctx.sales, ctx.giftCatalog, ctx.company);
+        case 'open-sales': return openSalesSheet(ctx.sales, ctx.company);
+        case 'locations': return locationsSheet(ctx.appts, ctx.company);
         case 'refunds': return refundsSheet(ctx.sales);
         case 'sale-items': return saleLinesSheet(ctx.sales);
         case 'appointment-services': return appointmentPartsSheet(ctx.appts, ctx.staffById, ctx.catalog);
         case 'payments': return paymentsSheet(ctx.sales);
-        case 'transactions': return transactionsSheet(ctx.sales);
+        case 'transactions': return transactionsSheet(ctx.sales, ctx.company);
         default: throw new Error(`Unknown sheet: ${id}`);
     }
 }
@@ -172,6 +212,8 @@ export async function buildFile(name: ExportFileName, ctx?: ExportContext): Prom
     switch (name) {
         case 'mangomint-staff.json':
             return c.staff ? JSON.stringify(c.staff, null, 2) + '\n' : '{}\n';
+        case 'mangomint-company.json':
+            return c.company ? JSON.stringify(c.company, null, 2) + '\n' : '{}\n';
         case 'mangomint-clients.jsonl':
             return jsonl(c.clients, true);
         case 'mangomint-appointments.details.jsonl':
@@ -202,6 +244,11 @@ function stamp(): string {
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
 }
 
+function companySlug(company: CompanyInfo | null): string {
+    const slug = (company?.companyName ?? '').replace(/[^a-z0-9]+/gi, '').slice(0, 24);
+    return slug || 'MangoMint';
+}
+
 export async function downloadSingleFile(name: ExportFileName): Promise<void> {
     const content = await buildFile(name);
     downloadBlob(new Blob([content], { type: 'text/plain;charset=utf-8' }), name, true);
@@ -214,7 +261,41 @@ function displaySheet(meta: SheetMeta, ctx: ExportContext, prefs: Record<string,
         name: meta.sheetName,
         headers: friendly ?? raw.headers.map(friendlyHeader),
         rows: raw.rows,
+        moneyCols: raw.moneyCols,
     };
+}
+
+function readmeRows(ctx: ExportContext, sessionCid: string, metas: SheetMeta[]): (string | number)[][] {
+    const c = ctx.company;
+    const rows: (string | number)[][] = [
+        ['Generated', new Date().toLocaleString()],
+        ['Company', c?.companyName ?? 'unknown'],
+        ['Website', c?.website ?? ''],
+        ['MangoMint account', sessionCid],
+        ['Currency', c?.currencyCode ?? ''],
+        ['Company timezone', c?.timezone ?? ''],
+        ['Locations', c ? c.locations.map((l) => l.name ?? `Location ${l.id}`).join('; ') : ''],
+        ['Sales in this file', ctx.sales.length],
+        ['Appointments in this file', ctx.appts.length],
+        ['Clients in this file', ctx.clients.length],
+    ];
+    if (c) {
+        if (c.otherPaymentSubMethods.length > 0) rows.push(['Other payment methods in use', c.otherPaymentSubMethods.join('; ')]);
+        if (c.saleTipPercents.length > 0) rows.push(['Tip presets', c.saleTipPercents.map((p) => `${p}%`).join(', ')]);
+        if (c.features.enableBalanceTrackedGiftCards === false) rows.push(['Gift cards', 'Balance-tracked gift cards are disabled for this account.']);
+    }
+    rows.push(
+        ['', ''],
+        ['Notes', 'All amounts are in the currency above. Appointment times are local to each location.'],
+        ['Notes', 'Gift card sales are listed separately and are not counted as service or retail revenue.'],
+        ['', ''],
+        ['Tab', 'What is inside'],
+        ...metas.map((m) => [m.sheetName, m.description] as [string, string]),
+        ['', ''],
+        ['Privacy', 'All data was extracted and processed locally on this computer. Nothing was uploaded.'],
+        ['KiwiBasil', 'kiwibasil.com'],
+    );
+    return rows;
 }
 
 /** The product: one clean Excel workbook with the tabs the user selected. */
@@ -235,26 +316,14 @@ export async function downloadExcel(selectedIds: string[], onProgress?: (msg: st
     const readme: Sheet = {
         name: 'READ ME',
         headers: ['KiwiBasil: MangoMint export', ''],
-        rows: [
-            ['Generated', new Date().toLocaleString()],
-            ['MangoMint account', session ? String(session.cid) : 'unknown'],
-            ['Sales in this file', ctx.sales.length],
-            ['Appointments in this file', ctx.appts.length],
-            ['Clients in this file', ctx.clients.length],
-            ['', ''],
-            ['Tab', 'What is inside'],
-            ...metas.map((m) => [m.sheetName, m.description] as [string, string]),
-            ['', ''],
-            ['Privacy', 'All data was extracted and processed locally on this computer. Nothing was uploaded.'],
-            ['KiwiBasil', 'kiwibasil.com'],
-        ],
+        rows: readmeRows(ctx, session ? String(session.cid) : 'unknown', metas),
     };
 
     onProgress?.('Creating Excel file…');
-    const xlsx = buildXlsx([readme, ...sheets]);
+    const xlsx = buildXlsx([readme, ...sheets], { currencyCode: ctx.company?.currencyCode ?? null });
     downloadBlob(
         new Blob([xlsx.buffer as ArrayBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-        `KiwiBasil-MangoMint-${stamp()}.xlsx`,
+        `KiwiBasil-${companySlug(ctx.company)}-${stamp()}.xlsx`,
         false,
     );
     onProgress?.('Done. Check your downloads.');
@@ -264,6 +333,7 @@ export async function downloadExcel(selectedIds: string[], onProgress?: (msg: st
 export async function downloadZip(onProgress?: (msg: string) => void): Promise<void> {
     const ctx = await loadContext();
     const prefs = await getColumnPrefs();
+    const session = await getSession();
     const enc = new TextEncoder();
     const entries: ZipEntry[] = [];
 
@@ -280,19 +350,14 @@ export async function downloadZip(onProgress?: (msg: string) => void): Promise<v
         {
             name: 'READ ME',
             headers: ['KiwiBasil: MangoMint export', ''],
-            rows: [
-                ['Generated', new Date().toLocaleString()],
-                ['Sales in this file', ctx.sales.length],
-                ['Appointments in this file', ctx.appts.length],
-                ['Clients in this file', ctx.clients.length],
-                ['', ''],
-                ['Tab', 'What is inside'],
-                ...EXCEL_SHEETS.map((m) => [m.sheetName, m.description] as [string, string]),
-            ],
+            rows: readmeRows(ctx, session ? String(session.cid) : 'unknown', [...EXCEL_SHEETS]),
         },
         ...EXCEL_SHEETS.map((m) => displaySheet(m, ctx, prefs)),
     ];
-    entries.push({ name: `KiwiBasil-MangoMint-${stamp()}.xlsx`, data: buildXlsx(sheets) });
+    entries.push({
+        name: `KiwiBasil-${companySlug(ctx.company)}-${stamp()}.xlsx`,
+        data: buildXlsx(sheets, { currencyCode: ctx.company?.currencyCode ?? null }),
+    });
 
     onProgress?.('Compressing…');
     const zip = buildZip(entries);

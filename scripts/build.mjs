@@ -16,7 +16,7 @@ execFileSync(npx, [
     '--minify',
 ], { stdio: 'inherit' });
 
-const STATIC_EXTS = new Set(['.html', '.json']);
+const STATIC_EXTS = new Set(['.html', '.json', '.woff2']);
 async function walk(dir) {
     for (const e of await readdir(dir, { withFileTypes: true })) {
         const p = path.join(dir, e.name);
@@ -28,4 +28,15 @@ async function walk(dir) {
     }
 }
 await walk('src');
+
+// Bundled fonts (OFL-licensed): never hotlink Google Fonts from the extension.
+const FONTS = [
+    ['node_modules/@fontsource/bangers/files/bangers-latin-400-normal.woff2', 'dist/fonts/bangers-latin-400-normal.woff2'],
+    ['node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2', 'dist/fonts/inter-latin-wght-normal.woff2'],
+];
+for (const [from, to] of FONTS) {
+    await mkdir(path.dirname(to), { recursive: true });
+    await cp(from, to);
+}
+
 console.log('Built → dist/');

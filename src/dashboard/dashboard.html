@@ -20,8 +20,8 @@
       <div class="flex items-center gap-2.5">
         <span class="text-2xl leading-none">🥝🌿</span>
         <div>
-          <div class="bg-gradient-to-r from-lime-500 to-emerald-500 bg-clip-text text-lg font-black tracking-wide text-transparent">KiwiBasil</div>
-          <div class="-mt-0.5 text-[11px] text-slate-500">MangoMint to Excel</div>
+          <div class="font-bangers bg-gradient-to-r from-lime-500 to-emerald-500 bg-clip-text pb-0.5 pt-0.5 text-2xl tracking-wide text-transparent">KiwiBasil</div>
+          <div class="-mt-1 text-[11px] text-slate-500">MangoMint to Excel</div>
         </div>
       </div>
       <span id="session-badge" class="pill bg-slate-100 text-slate-500">Checking…</span>
@@ -33,9 +33,9 @@
     <!-- STEP 1 · CONNECT -->
     <section class="card" id="card-connect">
       <div class="flex items-center gap-4">
-        <div id="step1-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-base font-bold text-slate-400">1</div>
+        <div id="step1-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 font-bangers text-xl tracking-wide text-slate-400">1</div>
         <div class="min-w-0 flex-1">
-          <h2 class="text-lg font-semibold text-slate-900">Connect to MangoMint</h2>
+          <h2 class="font-bangers text-2xl tracking-wide text-slate-900">Connect to MangoMint</h2>
           <p id="connect-sub" class="text-sm text-slate-500">Checking your login…</p>
         </div>
       </div>
@@ -45,8 +45,13 @@
           <div class="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-500 text-white">✓</div>
           <div class="min-w-0">
             <div id="connect-account" class="text-sm font-semibold text-slate-900">Connected</div>
+            <div id="connect-account-sub" class="text-xs text-slate-500"></div>
           </div>
         </div>
+      </div>
+
+      <div id="admin-banner" class="mt-4 hidden rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700">
+        This MangoMint account is not an admin, so company details, locations and taxes could not be loaded. Exports still work, the Locations tab is rebuilt from appointment data.
       </div>
 
       <div id="connect-needed" class="mt-5 hidden">
@@ -62,9 +67,9 @@
     <!-- STEP 2 · SYNC -->
     <section class="card" id="card-sync">
       <div class="flex items-center gap-4">
-        <div id="step2-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-base font-bold text-slate-400">2</div>
+        <div id="step2-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 font-bangers text-xl tracking-wide text-slate-400">2</div>
         <div class="min-w-0 flex-1">
-          <h2 class="text-lg font-semibold text-slate-900">Get your data</h2>
+          <h2 class="font-bangers text-2xl tracking-wide text-slate-900">Get your data</h2>
           <p class="text-sm text-slate-500">A complete copy of your appointments and sales, saved on this computer.</p>
         </div>
       </div>
@@ -143,19 +148,62 @@
       </div>
     </section>
 
+    <!-- AT A GLANCE -->
+    <section class="card hidden" id="card-insights">
+      <div class="flex items-center gap-4">
+        <div class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-brand-100 text-lg">📊</div>
+        <div class="min-w-0 flex-1">
+          <h2 class="font-bangers text-2xl tracking-wide text-slate-900">At a glance</h2>
+          <p class="text-sm text-slate-500">Live from your synced data, computed on this computer.</p>
+        </div>
+      </div>
+
+      <div id="stat-strip" class="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4"></div>
+
+      <div class="mt-4 grid gap-4 sm:grid-cols-2">
+        <div class="rounded-2xl border border-slate-200 bg-white p-4">
+          <div class="mb-3 flex items-baseline justify-between gap-2">
+            <span class="text-sm font-semibold text-slate-900">Revenue by month</span>
+            <span id="bars-total" class="text-xs font-medium text-brand-700"></span>
+          </div>
+          <div class="relative">
+            <div class="absolute inset-x-0 top-0 h-px bg-slate-100"></div>
+            <div class="absolute inset-x-0 top-1/3 h-px bg-slate-100"></div>
+            <div class="absolute inset-x-0 top-2/3 h-px bg-slate-100"></div>
+            <div id="bars-row" class="relative flex h-36 items-end gap-2"></div>
+          </div>
+          <div id="bars-labels" class="mt-2 flex justify-between text-[11px] font-medium text-slate-400"></div>
+        </div>
+        <div class="rounded-2xl border border-slate-200 bg-white p-4">
+          <div class="mb-3 text-sm font-semibold text-slate-900">Sales by category</div>
+          <div class="flex items-center gap-4">
+            <div class="relative h-24 w-24 flex-shrink-0">
+              <svg id="donut" viewBox="0 0 42 42" class="h-24 w-24"></svg>
+              <div class="absolute inset-0 flex flex-col items-center justify-center">
+                <span class="text-[9px] font-medium leading-none text-slate-400">Total</span>
+                <span id="donut-total" class="text-sm font-bold leading-tight text-slate-900"></span>
+              </div>
+            </div>
+            <ul id="donut-legend" class="space-y-1.5 text-xs font-light text-slate-600"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- STEP 3 · DOWNLOAD -->
     <section class="card" id="card-download">
       <div class="flex items-center gap-4">
-        <div id="step3-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 text-base font-bold text-slate-400">3</div>
+        <div id="step3-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 font-bangers text-xl tracking-wide text-slate-400">3</div>
         <div class="min-w-0 flex-1">
-          <h2 class="text-lg font-semibold text-slate-900">Your Excel workbook</h2>
-          <p class="text-sm text-slate-500">One file, one tab per report. Numbers are real numbers, ready to sum, filter and chart. It downloads automatically when a sync finishes.</p>
+          <h2 class="font-bangers text-2xl tracking-wide text-slate-900">Your Excel workbook</h2>
+          <p class="text-sm text-slate-500">One file, one tab per report. Numbers are real numbers with real currency formatting, ready to sum, filter and chart. It downloads automatically when a sync
+            finishes.</p>
         </div>
       </div>
 
       <div id="sheet-list" class="mt-5 grid gap-2.5"></div>
 
-      <button id="btn-download-excel" class="btn-primary mt-4 w-full py-4 text-base">Download Excel</button>
+      <button id="btn-download-excel" class="btn-primary shine mt-4 w-full py-4 text-base">Download Excel</button>
       <p id="export-status" class="mt-2 text-center text-xs text-slate-400"></p>
 
       <details class="group mt-6 rounded-2xl border border-slate-200 bg-slate-50/60">
@@ -203,10 +251,12 @@
               <input type="date" id="set-sale-to" min="2017-01-01" class="input" />
             </div>
           </div>
-          <label class="block text-xs font-semibold text-slate-500 sm:col-span-2">Location IDs
+          <div class="block text-xs font-semibold text-slate-500 sm:col-span-2">Locations included in the sales sync
+            <div id="location-cards" class="mt-1.5 grid gap-2"></div>
             <input type="text" id="set-locations" class="input mt-1.5" placeholder="1 or 1, 2" />
+            <span id="location-new-hint" class="mt-1 hidden rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-normal text-amber-700"></span>
             <span id="location-names-hint" class="mt-1 block text-[11px] font-normal text-slate-400"></span>
-          </label>
+          </div>
           <label class="flex items-center gap-2 text-xs font-semibold text-slate-500 sm:col-span-2">
             <input type="checkbox" id="set-keep-windows" class="h-4 w-4 accent-brand-500" />
             Debug: save raw server responses (only if support asks)
@@ -247,7 +297,7 @@
   <div id="col-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-4">
     <div class="flex max-h-[85vh] w-full max-w-md flex-col rounded-3xl bg-white p-6 shadow-2xl">
       <div class="mb-1 flex items-center justify-between gap-3">
-        <h3 id="col-modal-title" class="text-base font-bold text-slate-900">Columns</h3>
+        <h3 id="col-modal-title" class="font-bangers text-xl tracking-wide text-slate-900">Columns</h3>
         <button id="col-modal-close" class="btn-ghost text-lg leading-none">×</button>
       </div>
       <p class="mb-4 text-xs text-slate-500">Choose which columns appear in this tab.</p>

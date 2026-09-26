@@ -7,6 +7,7 @@ import {
 } from '../lib/db.js';
 import { log } from '../lib/log.js';
 import { dateToEpoch, epochToDate, addDaysISO } from '../lib/dates.js';
+import { refreshCompanyInfo, probeGiftCards } from '../lib/company.js';
 
 const API_APPOINTMENTS = 'https://app.mangomint.com/api/v1/appointments';
 const API_STAFF = 'https://app.mangomint.com/api/v1/company-settings/staff';
@@ -255,6 +256,30 @@ async function unitStaff(job: SyncJob, session: SessionInfo): Promise<void> {
     job.phase = 'appointments';
 
     await log('info', `Found ${active.length} current and ${new Set(archived).size} former team members.`);
+
+    // Company details (locations, currency, taxes, timezones). Non-admins get a
+    // warn, never a failure; 401 still stops the sync because the staff call
+    // above would be failing too on the next window.
+    let companyFeatures: Record<string, boolean> | undefined;
+    try {
+        const r = await refreshCompanyInfo(session);
+        if (r.blocked) {
+            await log('warn', 'This MangoMint account is not an admin, so company details, locations and taxes could not be loaded. Exports still work.');
+        } else if (r.info) {
+            companyFeatures = r.info.features;
+            await log('info', `Company: ${r.info.companyName}, ${r.info.locations.length} location(s), ${r.info.currencyCode ?? 'currency unknown'}.`);
+        }
+    } catch (e) {
+        if (e instanceof AuthError && e.status === 401) throw e;
+        await log('warn', `Company details could not be loaded (${String((e as Error)?.message ?? e)}). Exports still work.`);
+    }
+
+    try {
+        await probeGiftCards(session, companyFeatures);
+    } catch (e) {
+        if (e instanceof AuthError && e.status === 401) throw e;
+        /* gift card recon is best-effort */
+    }
 }
 
 // ---- appointments -------------------------------------------------------------

@@ -1,4 +1,4 @@
-import type { LearnedHeaders, ServiceCatalog, Settings, SyncJob } from '../types.js';
+import type { CompanyInfo, GiftCardsCatalog, LearnedHeaders, ServiceCatalog, Settings, SyncJob } from '../types.js';
 import { DEFAULT_SETTINGS } from '../types.js';
 
 const DB_NAME = 'mangomint-exporter';
@@ -145,7 +145,7 @@ export async function deleteMeta(key: string): Promise<void> {
     await req((await store('meta', 'readwrite')).delete(key));
 }
 
-/** Old settings objects may carry forwardMonths/preferredWindowDays; drop them. */
+/** Old settings objects may carry forwardMonths; drop unknown legacy keys. */
 function sanitizeSettings(saved: Partial<Settings> | undefined): Settings {
     const clean: any = { ...(saved ?? {}) };
     delete clean.forwardMonths;
@@ -162,6 +162,17 @@ export async function saveSettings(s: Settings): Promise<void> {
 
 export async function getLearnedHeaders(): Promise<LearnedHeaders | undefined> {
     return getMeta<LearnedHeaders>('learnedHeaders');
+}
+
+export async function getCompanyInfo(): Promise<CompanyInfo | undefined> {
+    return getMeta<CompanyInfo>('companyInfo');
+}
+export async function saveCompanyInfo(info: CompanyInfo): Promise<void> {
+    await setMeta('companyInfo', info);
+}
+
+export async function getGiftCardsCatalog(): Promise<GiftCardsCatalog | undefined> {
+    return getMeta<GiftCardsCatalog>('giftCardsCatalog');
 }
 
 export async function getJob(): Promise<SyncJob | undefined> {

@@ -2,6 +2,7 @@ import type { ZipEntry } from './zip.js';
 
 export interface BackupData {
     staff: any | null;
+    company: any | null;
     clients: any[];
     appointments: any[];
     sales: any[];
@@ -94,6 +95,8 @@ function ingestFile(name: string, text: string, into: BackupData): void {
     into.fileNames.push(name);
     if (name.endsWith('staff.json')) {
         try { into.staff = JSON.parse(text); } catch { /* ignore */ }
+    } else if (name.endsWith('company.json')) {
+        try { into.company = JSON.parse(text); } catch { /* ignore */ }
     } else if (name.includes('clients')) {
         into.clients.push(...parseJsonl(text));
     } else if (name.includes('appointments') && name.includes('details')) {
@@ -104,7 +107,7 @@ function ingestFile(name: string, text: string, into: BackupData): void {
 }
 
 export async function parseBackupFiles(files: File[]): Promise<BackupData> {
-    const data: BackupData = { staff: null, clients: [], appointments: [], sales: [], fileNames: [] };
+    const data: BackupData = { staff: null, company: null, clients: [], appointments: [], sales: [], fileNames: [] };
     const dec = new TextDecoder();
 
     for (const file of files) {

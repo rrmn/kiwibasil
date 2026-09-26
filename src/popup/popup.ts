@@ -49,22 +49,24 @@ async function refresh(): Promise<void> {
 
     const dot = $('popup-dot');
     const connected = !!state.session && !state.session.expired;
+    const companyName = state.company?.companyName ?? null;
     if (!connected) {
         dot.className = 'h-2.5 w-2.5 rounded-full bg-red-400';
         dot.title = 'Not logged in';
         $('popup-status').textContent = 'Not logged in, open app.mangomint.com';
     } else {
         dot.className = 'h-2.5 w-2.5 rounded-full bg-brand-500';
-        dot.title = `Account ${state.session!.cid}`;
+        dot.title = companyName ?? `Account ${state.session!.cid}`;
         const appts = state.dateRange.appointments;
         const sales = state.dateRange.sales;
         const lines: string[] = [];
+        if (companyName) lines.push(companyName);
         if (appts.to) lines.push(`${fmtDate(appts.from)} → ${fmtDate(appts.to)} · ${state.counts.appointments.toLocaleString()} appointments`);
         if (sales.to) lines.push(`${fmtDate(sales.from)} → ${fmtDate(sales.to)} · ${state.counts.sales.toLocaleString()} sales`);
         if (state.counts.clients > 0) lines.push(`${state.counts.clients.toLocaleString()} clients`);
         $('popup-status').textContent = lines.length > 0
             ? lines.join('\n')
-            : `Account ${state.session!.cid}, nothing synced yet`;
+            : `${companyName ?? `Account ${state.session!.cid}`}, nothing synced yet`;
         $('popup-status').style.whiteSpace = 'pre-line';
     }
 
