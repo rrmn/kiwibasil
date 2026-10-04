@@ -3,7 +3,7 @@ import { registerHeaderCapture } from '../lib/headers.js';
 import {
     getSettings, saveSettings, getJob, getMeta, setMeta, deleteMeta, count, getLearnedHeaders,
     clearAllData, getAppointmentDateRange, getSaleDateRange, getColumnPrefs, saveColumnPrefs,
-    getStaff, setStaff, putClients, putAppointmentsMerged, putSale, normalizeAppointmentForStorage,
+    setStaff, putClients, putAppointmentsMerged, putSale, normalizeAppointmentForStorage,
     getCompanyInfo, saveCompanyInfo,
 } from '../lib/db.js';
 import { getLogs, clearLogs, log } from '../lib/log.js';
@@ -11,10 +11,12 @@ import { apiJson, hasMangomintTab } from '../lib/api.js';
 import { todayLocalISO, addDaysISO, daysAgoISO, minISO, maxISO } from '../lib/dates.js';
 import { parseBackupFiles } from '../lib/backup.js';
 import { refreshCompanyInfo } from '../lib/company.js';
+import { initIcons } from './icon.js';
 import * as jobs from './jobs.js';
 import type { Settings, StateSnapshot } from '../types.js';
 
 registerHeaderCapture();
+initIcons();
 
 const WATCHDOG = 'mm-watchdog';
 chrome.alarms.create(WATCHDOG, { periodInMinutes: 1 });
@@ -35,6 +37,8 @@ chrome.runtime.onInstalled.addListener(resumeSafely);
 resumeSafely();
 
 const MIN_DATE = '2017-01-01';
+/** Appointments may legitimately be booked ahead; every UI flow uses +30 days. */
+const APPT_FORWARD_DAYS = 30;
 
 /** First-run defaults: last 90 days of history, 30 days ahead / today. */
 async function applyDefaultSettings(): Promise<void> {
@@ -45,7 +49,7 @@ async function applyDefaultSettings(): Promise<void> {
     await saveSettings({
         ...current,
         appointmentFrom: daysAgoISO(89),
-        appointmentTo: addDaysISO(today, 30),
+        appointmentTo: addDaysISO(today, APPT_FORWARD_DAYS),
         saleFrom: daysAgoISO(89),
         saleTo: today,
         locationIds: current.locationIds?.length ? current.locationIds : [1],
@@ -101,19 +105,33 @@ async function getState(): Promise<StateSnapshot> {
     };
 }
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function validateDate(d: string, label: string): void {
+    if (!DATE_RE.test(d)) throw new Error(`${label}: dates must be YYYY-MM-DD.`);
+    if (d < MIN_DATE) throw new Error(`${label}: cannot start before 2017 (MangoMint launched in 2017).`);
+}
+
 function validateRange(from: string, to: string, label: string): void {
-    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
-    if (!dateRe.test(from) || !dateRe.test(to)) throw new Error(`${label}: dates must be YYYY-MM-DD.`);
-    if (from < MIN_DATE) throw new Error(`${label}: cannot start before 2017 (MangoMint launched in 2017).`);
+    validateDate(from, label);
+    validateDate(to, label);
     if (from > to) throw new Error(`${label}: "from" must not be after "to".`);
 }
 
+/** Partial updates are allowed: ordering is only checked when both ends arrive together
+ *  (cross-field ordering is re-checked on the merged settings in save-settings). */
 function validateSettings(s: Partial<Settings>): Settings {
-    if (s.appointmentFrom !== undefined || s.appointmentTo !== undefined) {
-        validateRange(s.appointmentFrom ?? '', s.appointmentTo ?? '', 'Appointments');
+    if (s.appointmentFrom !== undefined && s.appointmentTo !== undefined) {
+        validateRange(s.appointmentFrom, s.appointmentTo, 'Appointments');
+    } else {
+        if (s.appointmentFrom !== undefined) validateDate(s.appointmentFrom, 'Appointments');
+        if (s.appointmentTo !== undefined) validateDate(s.appointmentTo, 'Appointments');
     }
-    if (s.saleFrom !== undefined || s.saleTo !== undefined) {
-        validateRange(s.saleFrom ?? '', s.saleTo ?? '', 'Sales');
+    if (s.saleFrom !== undefined && s.saleTo !== undefined) {
+        validateRange(s.saleFrom, s.saleTo, 'Sales');
+    } else {
+        if (s.saleFrom !== undefined) validateDate(s.saleFrom, 'Sales');
+        if (s.saleTo !== undefined) validateDate(s.saleTo, 'Sales');
     }
     if (s.locationIds !== undefined && (!Array.isArray(s.locationIds) || s.locationIds.length === 0 || !s.locationIds.every((n) => Number.isInteger(n) && n > 0))) {
         throw new Error('Select at least one location.');
@@ -204,12 +222,12 @@ async function handleMessage(msg: any): Promise<any> {
 
         case 'save-settings': {
             const today = todayLocalISO();
-            const tomorrow = addDaysISO(today, 1);
+            const apptMax = addDaysISO(today, APPT_FORWARD_DAYS);
             const current = await getSettings();
             const requested = validateSettings(msg.settings ?? {});
             const merged = { ...current, ...requested };
-            merged.appointmentFrom = minISO(maxISO(merged.appointmentFrom, MIN_DATE), tomorrow);
-            merged.appointmentTo = minISO(maxISO(merged.appointmentTo, MIN_DATE), tomorrow);
+            merged.appointmentFrom = minISO(maxISO(merged.appointmentFrom, MIN_DATE), apptMax);
+            merged.appointmentTo = minISO(maxISO(merged.appointmentTo, MIN_DATE), apptMax);
             merged.saleFrom = minISO(maxISO(merged.saleFrom, MIN_DATE), today);
             merged.saleTo = minISO(maxISO(merged.saleTo, MIN_DATE), today);
             if (merged.appointmentFrom > merged.appointmentTo) throw new Error('Appointments: "from" must not be after "to".');

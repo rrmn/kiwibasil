@@ -1,8 +1,14 @@
 {
     "manifest_version": 3,
     "name": "KiwiBasil: MangoMint Data Export",
-    "version": "1.3.1",
+    "version": "1.4.1",
     "description": "Download your complete MangoMint history (appointments, sales, payments and tips) as one clean Excel workbook.",
+    "icons": {
+        "16": "icons/ready-16.png",
+        "32": "icons/ready-32.png",
+        "48": "icons/logo-48.png",
+        "128": "icons/icon-128.png"
+    },
     "permissions": [
         "cookies",
         "storage",
@@ -21,7 +27,11 @@
     },
     "action": {
         "default_popup": "popup/popup.html",
-        "default_title": "KiwiBasil Export"
+        "default_title": "KiwiBasil",
+        "default_icon": {
+            "16": "icons/ready-16.png",
+            "32": "icons/ready-32.png"
+        }
     },
     "content_scripts": [
         {

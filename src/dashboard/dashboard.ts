@@ -156,6 +156,10 @@ function addDaysISO(iso: string, days: number): string {
     return d.toISOString().slice(0, 10);
 }
 
+function minISO(a: string, b: string): string {
+    return a < b ? a : b;
+}
+
 // ---------------------------------------------------------------------------
 // Overall progress (appointments ≈ 55%, sales-index ≈ 5%, sale details ≈ 37%, clients ≈ 3%)
 // ---------------------------------------------------------------------------
@@ -1037,13 +1041,16 @@ $('btn-check-new').addEventListener('click', () => {
     void withBusy($('btn-check-new') as HTMLButtonElement, 'Checking…', async () => {
         const state: StateSnapshot = await sendChecked({ type: 'get-state' });
         const today = todayISO();
-        const fromAppt = state.dateRange.appointments.to ?? daysAgoISO(7);
-        const fromSale = state.dateRange.sales.to ?? daysAgoISO(7);
+        const apptTo = addDaysISO(today, 30);
+        // The store may already reach past today+30 (legacy wide syncs, far-ahead
+        // bookings): never send from > to.
+        const fromAppt = minISO(state.dateRange.appointments.to ?? daysAgoISO(7), apptTo);
+        const fromSale = minISO(state.dateRange.sales.to ?? daysAgoISO(7), today);
         await sendChecked({
             type: 'save-settings',
             settings: {
                 appointmentFrom: fromAppt,
-                appointmentTo: addDaysISO(today, 30),
+                appointmentTo: apptTo,
                 saleFrom: fromSale,
                 saleTo: today,
             },

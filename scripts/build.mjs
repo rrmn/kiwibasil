@@ -39,4 +39,7 @@ for (const [from, to] of FONTS) {
     await cp(from, to);
 }
 
+// Every icon PNG (logo, store icon, toolbar states, animation frames).
+execFileSync(process.execPath, ['scripts/icons.mjs'], { stdio: 'inherit' });
+
 console.log('Built → dist/');
