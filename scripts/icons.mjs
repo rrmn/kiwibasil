@@ -258,10 +258,12 @@ function compose(size, palette, badge) {
     const g = GEO[size];
     let defs = kiwiDefs(size, palette);
     let body = kiwiBody(size, palette);
+
     if (badge) {
         const s = badge.scale ?? 1;
         const cutR = g.badge.r * s + (g.badge.cut - g.badge.r);
         defs += badge.defs ?? '';
+
         if (cutR > 0.05) {
             defs +=
                 `<mask id="kcut" maskUnits="userSpaceOnUse" x="0" y="0" width="${size}" height="${size}">` +
@@ -269,8 +271,14 @@ function compose(size, palette, badge) {
                 `<circle cx="${g.badge.cx}" cy="${g.badge.cy}" r="${f(cutR)}" fill="#000000"/></mask>`;
             body = `<g mask="url(#kcut)">${body}</g>`;
         }
+
         body += scaled(size, s, badge.body) + (badge.overlay ?? '');
     }
+
+    const scale = 1.1;
+    const c = size / 2;
+    body = `<g transform="translate(${c} ${c}) scale(${scale}) translate(${-c} ${-c})">${body}</g>`;
+
     let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}"><defs>${defs}</defs>${body}</svg>`;
     if (SELFTEST) svg = badgeRecolor(svg);
     return svg;
