@@ -1937,7 +1937,10 @@ export function computeInsights(
     catalog?: ServiceCatalog | null,
     company?: CompanyInfo | null,
 ): Insights {
-    const monthlyRows = monthlySummarySheet(salesDetails, appts).rows;
+    // Future appointments add months with no sales yet: chart up to this month only.
+    const now = new Date();
+    const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const monthlyRows = monthlySummarySheet(salesDetails, appts).rows.filter((r) => String(r[0]) <= thisMonth);
     const monthly = monthlyRows.slice(-6).map((r) => ({ month: String(r[0]), net: Number(r[8]) || 0 }));
 
     const catByName = new Map<string, number>();
