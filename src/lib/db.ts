@@ -372,6 +372,14 @@ export async function count(storeName: 'appointments' | 'sales' | 'clients' | 'w
     return req((await store(storeName, 'readonly')).count());
 }
 
+/** Meta keys that hold business data (as opposed to settings and UI preferences). */
+const BUSINESS_META_KEYS = ['job', 'companyInfo', 'serviceCatalog', 'lastSync', 'companyBlocked', 'newLocations'];
+
+/**
+ * Deletes every stored record that came from Mangomint: appointments, sales,
+ * clients, staff, raw responses, company details and the service catalog.
+ * Settings (date ranges, location IDs) and column preferences are kept.
+ */
 export async function clearAllData(): Promise<void> {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -380,5 +388,5 @@ export async function clearAllData(): Promise<void> {
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
     });
-    await deleteMeta('job');
+    for (const key of BUSINESS_META_KEYS) await deleteMeta(key);
 }

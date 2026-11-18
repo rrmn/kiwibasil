@@ -1,8 +1,9 @@
 {
     "manifest_version": 3,
     "name": "KiwiBasil: Mangomint Data Export",
-    "version": "1.4.1",
+    "short_name": "KiwiBasil",
     "description": "Download your complete Mangomint history (appointments, sales, payments and tips) as one clean Excel workbook.",
+    "minimum_chrome_version": "116",
     "icons": {
         "16": "icons/ready-16.png",
         "32": "icons/ready-32.png",
@@ -10,13 +11,12 @@
         "128": "icons/icon-128.png"
     },
     "permissions": [
-        "cookies",
-        "storage",
-        "webRequest",
         "alarms",
+        "cookies",
         "downloads",
-        "tabs",
-        "scripting"
+        "scripting",
+        "storage",
+        "webRequest"
     ],
     "host_permissions": [
         "https://app.mangomint.com/*"

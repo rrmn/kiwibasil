@@ -905,6 +905,31 @@ function renderLogs(logs: LogEntry[]): void {
     view.scrollTop = view.scrollHeight;
 }
 
+// ---- data notice ------------------------------------------------------------------
+//
+// Chrome Web Store policy: tell users what data the extension handles, and tell
+// them again whenever that changes. If a release starts reading new data or
+// sends it somewhere new, update the notice text in dashboard.html, the privacy
+// policy, and bump DATA_NOTICE_VERSION so every user sees the notice again.
+
+const DATA_NOTICE_VERSION = 1;
+const NOTICE_KEY = 'mm-data-notice-seen';
+
+async function initDataNotice(): Promise<void> {
+    let seen = 0;
+    try {
+        seen = Number((await chrome.storage.local.get(NOTICE_KEY))[NOTICE_KEY]) || 0;
+    } catch { /* show the notice */ }
+    $('data-notice').classList.toggle('hidden', seen >= DATA_NOTICE_VERSION);
+}
+
+async function acknowledgeDataNotice(): Promise<void> {
+    hide('data-notice');
+    try { await chrome.storage.local.set({ [NOTICE_KEY]: DATA_NOTICE_VERSION }); } catch { /* ignore */ }
+}
+
+$('btn-notice-ok').addEventListener('click', () => void acknowledgeDataNotice());
+
 // ---- auto-export ----------------------------------------------------------------
 
 let lastAutoExportedJob: string | null = null;
@@ -986,6 +1011,7 @@ async function refreshLogs(): Promise<void> {
 $('btn-sync').addEventListener('click', () =>
     void withBusy($('btn-sync') as HTMLButtonElement, 'Starting…', async () => {
         await sendChecked({ type: 'start-sync', steps: { appointments: true, sales: true } });
+        void acknowledgeDataNotice(); // the notice sits above this button
         toast('Sync started.');
         await refresh();
     }));
@@ -1028,7 +1054,7 @@ $('btn-clear-logs').addEventListener('click', () =>
         return refreshLogs();
     }).catch(() => { /* ignore */ }));
 $('btn-clear-data').addEventListener('click', () => {
-    if (confirm('Delete the local copy of all appointments and sales? You can sync again afterwards.')) {
+    if (confirm('Delete the local copy of all appointments, sales, clients and company details? You can sync again afterwards.')) {
         void withBusy($('btn-clear-data') as HTMLButtonElement, 'Deleting…', async () => {
             await sendChecked({ type: 'clear-data' });
             toast('Local data deleted.');
@@ -1104,6 +1130,7 @@ $('btn-export-zip').addEventListener('click', () => {
 });
 
 buildRawFileButtons();
+void initDataNotice();
 void initialSelection().then((sel) => { selection = sel; lastSheetSig = ''; void refresh(); });
 void refresh();
 void refreshLogs();

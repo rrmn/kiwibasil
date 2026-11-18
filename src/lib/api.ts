@@ -1,6 +1,6 @@
 import type { SessionInfo } from '../types.js';
 import { getSettings, getLearnedHeaders } from './db.js';
-import { buildHeaders } from './headers.js';
+import { buildHeaders, getInstallInstanceId } from './headers.js';
 
 export class AuthError extends Error {
     status: number;
@@ -78,7 +78,8 @@ async function tabRequest(tabId: number, url: string, method: string, headers: R
 export async function apiJson(url: string, method: 'GET' | 'POST', bodyObj: unknown, session: SessionInfo): Promise<any> {
     const settings = await getSettings();
     const learned = (await getLearnedHeaders()) ?? null;
-    const headers = buildHeaders(session, learned, bodyObj != null);
+    const fallbackInstanceId = learned?.appInstanceId ? '' : await getInstallInstanceId();
+    const headers = buildHeaders(session, learned, bodyObj != null, fallbackInstanceId);
     const body = bodyObj != null ? JSON.stringify(bodyObj) : undefined;
 
     const delays = [1000, 2000, 4000, 8000, 16000];

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KiwiBasil privacy policy</title>
+  <!-- Self-contained on purpose: this same file ships inside the extension and
+       is uploaded to the website as the Chrome Web Store privacy policy URL. -->
+  <style>
+    :root { color-scheme: light; }
+    body {
+      margin: 0;
+      background: #fafafa;
+      color: #1e293b;
+      font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    main { max-width: 680px; margin: 0 auto; padding: 48px 24px 72px; }
+    h1 { font-size: 28px; line-height: 1.25; margin: 0 0 4px; }
+    h2 { font-size: 19px; line-height: 1.3; margin: 36px 0 8px; }
+    p, ul { margin: 0 0 12px; }
+    ul { padding-left: 22px; }
+    li { margin-bottom: 6px; }
+    .updated { color: #64748b; font-size: 14px; margin-bottom: 28px; }
+    a { color: #15803d; }
+  </style>
+</head>
+
+<body>
+  <main>
+    <h1>KiwiBasil privacy policy</h1>
+    <p class="updated">Last updated: November 19, 2026</p>
+
+    <p>KiwiBasil is a Chrome extension that copies your business data from Mangomint (app.mangomint.com) into your browser and turns it into an Excel workbook. This policy explains what the extension reads, where that data is kept and who can see it.</p>
+
+    <h2>Short version</h2>
+    <ul>
+      <li>KiwiBasil reads your business data from app.mangomint.com, using the login you already have in Chrome.</li>
+      <li>KiwiBasil stores that data only in your browser, on your computer.</li>
+      <li>KiwiBasil does not send your data to its developer or to any other company. KiwiBasil has no analytics, ads or tracking.</li>
+    </ul>
+
+    <h2>What KiwiBasil reads</h2>
+    <p>When you start a sync, KiwiBasil requests the following from app.mangomint.com as your logged-in user:</p>
+    <ul>
+      <li>appointments, with services, staff, times, status and notes</li>
+      <li>sales, with line items, discounts, payments and payment methods, tips, refunds, deposits, gift cards and store credit</li>
+      <li>your client list, with names, email addresses, phone numbers, visit history and balances</li>
+      <li>your staff list, including former staff</li>
+      <li>company settings: business name, website, locations, addresses, time zones, currency, taxes and payment options</li>
+    </ul>
+    <p>KiwiBasil can only see what your Mangomint account can see. If your account is not an admin account, some company settings are not available to it.</p>
+    <p>To make these requests, KiwiBasil also reads:</p>
+    <ul>
+      <li>the Mangomint login cookie (mtSession) in your browser, to find your account ID and send requests as you. KiwiBasil never sees or stores your password, and it does not keep a copy of the cookie.</li>
+      <li>three technical values that the Mangomint website sends with its own requests: app version, feature flags and app instance ID. KiwiBasil sends the same values so that its requests match the website's requests. These values contain no personal data.</li>
+    </ul>
+
+    <h2>Where the data is kept</h2>
+    <ul>
+      <li>In your browser's storage for the extension (IndexedDB and chrome.storage), on your computer. Nothing is stored on a server.</li>
+      <li>In the files you download. The Excel workbook, CSV files and backup ZIP files are saved to your computer like any other download.</li>
+    </ul>
+
+    <h2>Who receives the data</h2>
+    <ul>
+      <li>KiwiBasil sends requests only to app.mangomint.com.</li>
+      <li>KiwiBasil does not send any data to its developer or to anyone else.</li>
+      <li>KiwiBasil uses no analytics, crash reporting, ads or tracking.</li>
+      <li>KiwiBasil does not load code or other files from the internet. Everything it runs is part of the extension.</li>
+      <li>Your data is not sold or shared. KiwiBasil uses your data only to build your export. Your data is never used for advertising, or to decide creditworthiness or lending.</li>
+    </ul>
+
+    <h2>How to delete your data</h2>
+    <ul>
+      <li>In the KiwiBasil dashboard, open Advanced settings and choose Delete all stored data. This deletes all appointments, sales, clients, staff, company details and the activity log from the extension's storage.</li>
+      <li>Removing KiwiBasil from Chrome deletes everything KiwiBasil stored.</li>
+      <li>Files you downloaded stay on your computer until you delete them.</li>
+    </ul>
+
+    <h2>Your clients' data</h2>
+    <p>The files you export contain personal data about your clients and staff. You are responsible for keeping these files safe and for handling them according to the privacy laws that apply to your business, such as the GDPR or the CCPA.</p>
+
+    <h2>Changes to this policy</h2>
+    <p>If a new version of KiwiBasil changes what data it reads, where it stores data or where it sends data, the extension will show a notice in its dashboard, and this page will be updated with a new date.</p>
+
+    <h2>About KiwiBasil</h2>
+    <p>KiwiBasil is an independent product. It is not made, endorsed or supported by Mangomint, Inc. Mangomint is a trademark of Mangomint, Inc.</p>
+
+    <h2>Contact</h2>
+    <p>For questions about this policy, use the developer contact details on KiwiBasil's page in the Chrome Web Store.</p>
+  </main>
+</body>
+
+</html>

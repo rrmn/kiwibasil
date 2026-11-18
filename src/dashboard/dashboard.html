@@ -42,6 +42,15 @@
         </div>
       </div>
 
+      <div id="data-notice" class="mt-5 hidden rounded-2xl border border-slate-200 bg-slate-50/70 p-4 text-xs leading-relaxed text-slate-600">
+        <p>When you sync, KiwiBasil reads your appointments, sales, payments, tips, gift cards, store credit, staff list, company settings and client list (names, emails and phone numbers) from app.mangomint.com, using your login in this browser.</p>
+        <p class="mt-2">KiwiBasil saves this data in this browser and builds your Excel file on this computer. KiwiBasil sends nothing to its developer or to anyone else. You can delete the stored data at any time under Advanced settings.</p>
+        <div class="mt-3 flex items-center gap-4">
+          <button id="btn-notice-ok" class="btn-secondary px-4 py-1.5 text-xs">Got it</button>
+          <a href="../privacy/privacy.html" target="_blank" class="text-xs text-slate-500 underline transition-colors hover:text-brand-700">Privacy policy</a>
+        </div>
+      </div>
+
       <div id="connect-ok" class="mt-5 hidden">
         <div class="flex items-start gap-3 rounded-2xl border border-brand-200 bg-brand-50/70 p-4">
           <div class="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-brand-500 text-white">✓</div>
@@ -281,7 +290,7 @@
 
         <div class="mt-6 border-t border-slate-100 pt-5">
           <button id="btn-clear-data" class="btn-danger">Delete all stored data</button>
-          <p class="mt-2 text-[11px] text-slate-400">Removes the local copy of your appointments and sales from this browser. You can sync again afterwards.</p>
+          <p class="mt-2 text-[11px] text-slate-400">This deletes your appointments, sales, clients, staff, company details and the activity log from this browser. Your settings stay. You can sync again afterwards.</p>
         </div>
       </div>
     </details>
@@ -297,9 +306,10 @@
       </div>
     </details>
 
-    <p class="animate-fade-up delay-400 pb-10 text-center text-xs text-slate-400">
-      🔒 Your data never leaves this computer. KiwiBasil talks only to app.mangomint.com.
-    </p>
+    <div class="animate-fade-up delay-400 space-y-1.5 pb-10 text-center text-xs text-slate-400">
+      <p>🔒 Your data never leaves this computer. KiwiBasil talks only to app.mangomint.com.</p>
+      <p>KiwiBasil is independent and is not made or endorsed by Mangomint, Inc. <a href="../privacy/privacy.html" target="_blank" class="underline transition-colors hover:text-brand-700">Privacy policy</a></p>
+    </div>
   </main>
 
   <!-- COLUMN EDITOR MODAL -->

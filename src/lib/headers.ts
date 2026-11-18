@@ -1,5 +1,5 @@
 import type { LearnedHeaders, SessionInfo } from '../types.js';
-import { getLearnedHeaders, setMeta } from './db.js';
+import { getLearnedHeaders, getMeta, setMeta } from './db.js';
 
 // Fallbacks copied from the bash scripts (mangomint.sh — the newer capture).
 // Live values captured from the app's own traffic always take precedence,
@@ -11,9 +11,26 @@ export const FALLBACK_API_FLAGS =
     'FormSaveAndContinue,SubscriptionCreditsAware,OffersAware,SaleLineUuidAware,ClientAccountBalanceMembershipAware,' +
     'RefundsInSaleList,GroupBookingAware,CreateEmptySaleSrcAware,RefundsAware,WebChatAware,SaleFeesAware,' +
     'BookableByAgentInternalAware,GroupServicesAware,GuidanceValidationErrorsAware';
-export const FALLBACK_APP_INSTANCE_ID = '3195b06f-5179-4c33-9671-94ee23c0847a';
 
-export function buildHeaders(session: SessionInfo, learned: LearnedHeaders | null, jsonBody: boolean): Record<string, string> {
+/**
+ * Fallback for x-mt-app-instance-id until the real one is learned: a random ID
+ * created once per install. Never ship one captured from a real browser, or
+ * every install would present itself as that same browser.
+ */
+export async function getInstallInstanceId(): Promise<string> {
+    const saved = await getMeta<string>('installInstanceId');
+    if (typeof saved === 'string' && saved !== '') return saved;
+    const id = crypto.randomUUID();
+    await setMeta('installInstanceId', id);
+    return id;
+}
+
+export function buildHeaders(
+    session: SessionInfo,
+    learned: LearnedHeaders | null,
+    jsonBody: boolean,
+    fallbackInstanceId: string,
+): Record<string, string> {
     const h: Record<string, string> = {
         'accept': 'application/json',
         'cache-control': 'no-cache',
@@ -21,7 +38,7 @@ export function buildHeaders(session: SessionInfo, learned: LearnedHeaders | nul
         'x-mt-auth-token-id': session.jti,
         'x-mt-app-version': learned?.appVersion || FALLBACK_APP_VERSION,
         'x-mt-api-version-flags': learned?.apiVersionFlags || FALLBACK_API_FLAGS,
-        'x-mt-app-instance-id': learned?.appInstanceId || FALLBACK_APP_INSTANCE_ID,
+        'x-mt-app-instance-id': learned?.appInstanceId || fallbackInstanceId,
     };
     if (jsonBody) h['content-type'] = 'application/json';
     return h;

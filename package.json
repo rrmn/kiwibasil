@@ -1,11 +1,14 @@
 {
   "name": "kiwibasil-mangomint-export",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "watch": "node scripts/build.mjs --no-clean && npx tsc --watch",
+    "build:release": "node scripts/build.mjs --release",
+    "package": "node scripts/build.mjs --release && node scripts/package.mjs",
+    "typecheck": "tsc --noEmit",
+    "watch": "node scripts/build.mjs --no-clean && tsc --watch",
     "icons": "node scripts/icons.mjs",
     "icons:preview": "node scripts/icons.mjs --write-svg --preview",
     "icons:selftest": "node scripts/icons.mjs --selftest"
@@ -17,5 +20,8 @@
     "@types/chrome": "^0.0.287",
     "tailwindcss": "3.4.17",
     "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

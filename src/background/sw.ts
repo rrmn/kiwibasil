@@ -32,7 +32,14 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === WATCHDOG) resumeSafely();
 });
 chrome.runtime.onStartup.addListener(resumeSafely);
-chrome.runtime.onInstalled.addListener(resumeSafely);
+chrome.runtime.onInstalled.addListener((details) => {
+    resumeSafely();
+    // First install: open the dashboard. It explains what KiwiBasil reads and
+    // stores before the first sync, and walks through logging in.
+    if (details.reason === chrome.runtime.OnInstalledReason.INSTALL) {
+        void chrome.tabs.create({ url: chrome.runtime.getURL('dashboard/dashboard.html') }).catch(() => undefined);
+    }
+});
 // If the SW was killed mid-job, resume immediately on next wake.
 resumeSafely();
 
@@ -300,10 +307,15 @@ async function handleMessage(msg: any): Promise<any> {
             await jobs.retryFailedSales();
             return { ok: true };
 
-        case 'clear-data':
+        case 'clear-data': {
+            // A running unit would write its results back after the wipe.
+            if ((await getJob())?.status === 'running') throw new Error('A sync is running. Pause it first, then delete the stored data.');
+            if (jobs.isRunnerActive()) throw new Error('The sync is still stopping. Try again in a few seconds.');
             await clearAllData();
+            await clearLogs(); // the log names staff, locations and the company
             await log('info', 'Stored data cleared.');
             return { ok: true };
+        }
 
         case 'test-connection': {
             const session = await getSession();
