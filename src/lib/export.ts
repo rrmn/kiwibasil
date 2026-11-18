@@ -269,7 +269,7 @@ function stamp(): string {
 
 function companySlug(company: CompanyInfo | null): string {
     const slug = (company?.companyName ?? '').replace(/[^a-z0-9]+/gi, '').slice(0, 24);
-    return slug || 'MangoMint';
+    return slug || 'Mangomint';
 }
 
 export async function downloadSingleFile(name: ExportFileName): Promise<void> {
@@ -294,7 +294,7 @@ function readmeRows(ctx: ExportContext, sessionCid: string, metas: SheetMeta[]):
         ['Generated', new Date().toLocaleString()],
         ['Company', c?.companyName ?? 'unknown'],
         ['Website', c?.website ?? ''],
-        ['MangoMint account', sessionCid],
+        ['Mangomint account', sessionCid],
         ['Currency', c?.currencyCode ?? ''],
         ['Company timezone', c?.timezone ?? ''],
         ['Locations', c ? c.locations.map((l) => l.name ?? `Location ${l.id}`).join('; ') : ''],
@@ -311,7 +311,7 @@ function readmeRows(ctx: ExportContext, sessionCid: string, metas: SheetMeta[]):
         ['', ''],
         ['Notes', 'All amounts are in the currency above. Appointment times are local to each location.'],
         ['Notes', 'Gift card sales and store credit top-ups are liabilities, not earned revenue. They appear in their own columns and never count as service or retail revenue.'],
-        ['Notes', 'Gift card "value loaded" can exceed "cash received" when a promotion was applied. Balances are live from MangoMint at sync time.'],
+        ['Notes', 'Gift card "value loaded" can exceed "cash received" when a promotion was applied. Balances are live from Mangomint at sync time.'],
         ['Notes', 'Store credit "derived remaining" = top-ups + refunds to credit − spent, computed from synced sales.'],
         ['', ''],
         ['Tab', 'What is inside'],
@@ -326,7 +326,7 @@ function readmeRows(ctx: ExportContext, sessionCid: string, metas: SheetMeta[]):
 async function warnUnknownShapes(ctx: ExportContext): Promise<void> {
     const unknown = findUnknownShapes(ctx.sales);
     if (unknown.length > 0) {
-        await log('warn', `MangoMint has new data shapes: ${unknown.join(', ')}. Tell KiwiBasil, exports may be incomplete for those.`);
+        await log('warn', `Mangomint has new data shapes: ${unknown.join(', ')}. Tell KiwiBasil, exports may be incomplete for those.`);
     }
 }
 
@@ -347,7 +347,7 @@ export async function downloadExcel(selectedIds: string[], onProgress?: (msg: st
 
     const readme: Sheet = {
         name: 'READ ME',
-        headers: ['KiwiBasil: MangoMint export', ''],
+        headers: ['KiwiBasil: Mangomint export', ''],
         rows: readmeRows(ctx, session ? String(session.cid) : 'unknown', metas),
     };
 
@@ -381,7 +381,7 @@ export async function downloadZip(onProgress?: (msg: string) => void): Promise<v
     const sheets: Sheet[] = [
         {
             name: 'READ ME',
-            headers: ['KiwiBasil: MangoMint export', ''],
+            headers: ['KiwiBasil: Mangomint export', ''],
             rows: readmeRows(ctx, session ? String(session.cid) : 'unknown', [...EXCEL_SHEETS]),
         },
         ...EXCEL_SHEETS.map((m) => displaySheet(m, ctx, prefs)),

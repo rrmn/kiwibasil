@@ -109,7 +109,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function validateDate(d: string, label: string): void {
     if (!DATE_RE.test(d)) throw new Error(`${label}: dates must be YYYY-MM-DD.`);
-    if (d < MIN_DATE) throw new Error(`${label}: cannot start before 2017 (MangoMint launched in 2017).`);
+    if (d < MIN_DATE) throw new Error(`${label}: cannot start before 2017 (Mangomint launched in 2017).`);
 }
 
 function validateRange(from: string, to: string, label: string): void {
@@ -243,7 +243,7 @@ async function handleMessage(msg: any): Promise<any> {
                     const known = new Set(company.locations.map((l) => l.id));
                     const unknown = merged.locationIds.filter((id) => !known.has(id));
                     if (unknown.length > 0) {
-                        warning = `Location ${unknown.join(', ')} is not in your MangoMint business settings (closed location?). Sales there are still synced.`;
+                        warning = `Location ${unknown.join(', ')} is not in your Mangomint business settings (closed location?). Sales there are still synced.`;
                     }
                 }
             }
@@ -275,7 +275,7 @@ async function handleMessage(msg: any): Promise<any> {
             try {
                 const r = await refreshCompanyInfo(session);
                 if (r.blocked) {
-                    await log('warn', 'This MangoMint account is not an admin, so company details and locations could not be loaded.');
+                    await log('warn', 'This Mangomint account is not an admin, so company details and locations could not be loaded.');
                 }
                 return { ok: true, blocked: !!r.blocked };
             } catch (e) {

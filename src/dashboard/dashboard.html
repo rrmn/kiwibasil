@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>KiwiBasil: MangoMint Export</title>
+  <title>KiwiBasil: Mangomint Export</title>
   <link rel="icon" type="image/png" sizes="16x16" href="../icons/ready-16.png" />
   <link rel="icon" type="image/png" sizes="32x32" href="../icons/ready-32.png" />
   <link rel="stylesheet" href="../styles.css" />
@@ -23,7 +23,7 @@
         <img src="../icons/logo-128.png" alt="" width="40" height="40" class="h-10 w-10 flex-shrink-0 transition-transform duration-500 ease-out hover:-rotate-12 hover:scale-110" />
         <div>
           <div class="font-bangers bg-gradient-to-r from-lime-500 to-emerald-500 bg-clip-text pb-0.5 pt-0.5 text-2xl tracking-wide text-transparent">KiwiBasil</div>
-          <div class="-mt-1 text-[11px] text-slate-500">MangoMint to Excel</div>
+          <div class="-mt-1 text-[11px] text-slate-500">Mangomint to Excel</div>
         </div>
       </div>
       <span id="session-badge" class="pill bg-slate-100 text-slate-500">Checking…</span>
@@ -37,7 +37,7 @@
       <div class="flex items-center gap-4">
         <div id="step1-circle" class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-slate-100 font-bangers text-xl tracking-wide text-slate-400">1</div>
         <div class="min-w-0 flex-1">
-          <h2 class="font-bangers text-2xl tracking-wide text-slate-900">Connect to MangoMint</h2>
+          <h2 class="font-bangers text-2xl tracking-wide text-slate-900">Connect to Mangomint</h2>
           <p id="connect-sub" class="text-sm text-slate-500">Checking your login…</p>
         </div>
       </div>
@@ -53,15 +53,15 @@
       </div>
 
       <div id="admin-banner" class="mt-4 hidden rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700">
-        This MangoMint account is not an admin, so company details, locations and taxes could not be loaded. Exports still work, the Locations tab is rebuilt from appointment data.
+        This Mangomint account is not an admin, so company details, locations and taxes could not be loaded. Exports still work, the Locations tab is rebuilt from appointment data.
       </div>
 
       <div id="connect-needed" class="mt-5 hidden">
         <p id="connect-needed-text" class="mb-4 text-sm text-slate-500">
-          KiwiBasil uses your normal MangoMint login. No passwords, no API keys. Log in once and this page will detect it automatically.
+          KiwiBasil uses your normal Mangomint login. No passwords, no API keys. Log in once and this page will detect it automatically.
         </p>
         <a href="https://app.mangomint.com" target="_blank" rel="noreferrer" class="btn-primary w-full sm:w-auto">
-          Open MangoMint and log in →
+          Open Mangomint and log in →
         </a>
       </div>
     </section>
@@ -84,7 +84,7 @@
           <button id="btn-sync-sales" class="font-medium text-slate-400 underline decoration-dotted transition-colors hover:text-brand-600">sales only</button>
         </div>
         <p id="tab-hint" class="mt-4 hidden rounded-xl bg-amber-50 p-3 text-xs text-amber-700">
-          Tip: keep your MangoMint tab open while syncing, it makes the connection more reliable.
+          Tip: keep your Mangomint tab open while syncing, it makes the connection more reliable.
         </p>
       </div>
 
@@ -129,7 +129,7 @@
           <div class="mb-1 text-sm font-semibold text-red-800">Something needs your attention</div>
           <div id="sync-error-msg" class="mb-3 text-xs text-red-700"></div>
           <div class="flex flex-wrap gap-2">
-            <a id="btn-login-again" href="https://app.mangomint.com" target="_blank" rel="noreferrer" class="btn-danger hidden">Log in to MangoMint</a>
+            <a id="btn-login-again" href="https://app.mangomint.com" target="_blank" rel="noreferrer" class="btn-danger hidden">Log in to Mangomint</a>
             <button id="btn-retry" class="btn-danger">Try again</button>
           </div>
         </div>

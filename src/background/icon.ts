@@ -163,8 +163,8 @@ function titleFor(s: IconState, f: Facts): string {
             return j ? `KiwiBasil · Paused at ${overallPercent(j)}% · Click to continue` : 'KiwiBasil · Paused';
         case 'disconnected':
             return j?.authBlocked
-                ? 'KiwiBasil · Your MangoMint login expired. Log in, then continue'
-                : 'KiwiBasil · Log in to MangoMint to connect';
+                ? 'KiwiBasil · Your Mangomint login expired. Log in, then continue'
+                : 'KiwiBasil · Log in to Mangomint to connect';
         case 'error': {
             const failed = j?.failedSaleIds?.length ?? 0;
             return failed > 0
@@ -179,7 +179,7 @@ function titleFor(s: IconState, f: Facts): string {
             return `KiwiBasil${co} · New data may be available · Click to check`;
         case 'inactive':
         default:
-            if (f.hasData) return f.current ? `KiwiBasil${co} · Up to date` : `KiwiBasil${co} · Open MangoMint to check for new data`;
+            if (f.hasData) return f.current ? `KiwiBasil${co} · Up to date` : `KiwiBasil${co} · Open Mangomint to check for new data`;
             return 'KiwiBasil · Open app.mangomint.com to get started';
     }
 }

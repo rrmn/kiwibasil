@@ -1,6 +1,6 @@
-# KiwiBasil: MangoMint Data Export
+# KiwiBasil: Mangomint Data Export
 
-Chrome extension (MV3) that downloads your MangoMint history (appointments,
+Chrome extension (MV3) that downloads your Mangomint history (appointments,
 sales, payments, tips) as one clean Excel workbook, using your normal browser
 login. No passwords, no API keys, nothing uploaded: everything is extracted
 and processed locally on your computer.
@@ -43,9 +43,9 @@ The icon tells you the state at a glance, without opening anything:
 
 | Icon | Meaning |
 |---|---|
-| grey kiwi | not on a MangoMint tab, nothing happening |
-| color kiwi | on MangoMint, connected, nothing synced yet |
-| orange lock | log in to MangoMint (or your login expired) |
+| grey kiwi | not on a Mangomint tab, nothing happening |
+| color kiwi | on Mangomint, connected, nothing synced yet |
+| orange lock | log in to Mangomint (or your login expired) |
 | blue spinner | syncing (works on every tab, the sync runs in the background) |
 | grey pause | sync paused |
 | green check | up to date (a short celebration plays when a sync finishes) |
@@ -86,13 +86,13 @@ The logo sources (`assets/logo.svg`, `assets/icon-128.svg`) are hand-authored.
 - Locations are picked by name in Advanced settings; newly opened locations
   join the sales sync automatically until you hand-pick.
 - Sale data shapes are verified against closed sets (line types, payment
-  methods, transaction types). If MangoMint ever adds a new money shape, the
+  methods, transaction types). If Mangomint ever adds a new money shape, the
   activity log says so explicitly instead of silently miscounting.
 - Volatile API headers are learned by watching the real app's traffic, so the
-  extension survives MangoMint deploys.
+  extension survives Mangomint deploys.
 - Bangers and Inter are bundled locally (OFL-licensed). The extension never
   hotlinks fonts or any other third-party resource.
 - Data lives in IndexedDB. Syncs are incremental and resumable; history can be
-  extended back to 2017 (when MangoMint launched) in Advanced settings.
+  extended back to 2017 (when Mangomint launched) in Advanced settings.
 - A backup of the local database (staff.json, company.json plus JSONL files)
   is available under Advanced, but you normally never need it.

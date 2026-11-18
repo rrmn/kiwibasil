@@ -207,14 +207,14 @@ function renderConnect(state: StateSnapshot): void {
         show('connect-ok');
         $('connect-account').textContent = c
             ? `Connected to ${c.companyName}`
-            : `Connected to MangoMint, account ${state.session.cid}`;
+            : `Connected to Mangomint, account ${state.session.cid}`;
         $('connect-account-sub').textContent = c
             ? [c.website, c.currencyCode, `${c.locations.length} location${c.locations.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
             : '';
         $('connect-sub').textContent = 'You are logged in. Nothing else to do here.';
         badge.textContent = c ? c.companyName : 'Connected';
         badge.className = 'pill bg-brand-100 text-brand-700';
-        badge.title = c ? `MangoMint account ${c.cid}` : '';
+        badge.title = c ? `Mangomint account ${c.cid}` : '';
         setCircle('step1-circle', 'done');
 
         // Stale-while-revalidate: refresh company info at most once per page load.
@@ -226,9 +226,9 @@ function renderConnect(state: StateSnapshot): void {
         show('connect-needed');
         hide('connect-ok');
         $('connect-needed-text').textContent = state.session?.expired
-            ? 'Your MangoMint login expired. Log in again, this page will detect it automatically.'
-            : 'KiwiBasil uses your normal MangoMint login. No passwords, no API keys. Log in once and this page will detect it automatically.';
-        $('connect-sub').textContent = 'Log in with your MangoMint account to continue.';
+            ? 'Your Mangomint login expired. Log in again, this page will detect it automatically.'
+            : 'KiwiBasil uses your normal Mangomint login. No passwords, no API keys. Log in once and this page will detect it automatically.';
+        $('connect-sub').textContent = 'Log in with your Mangomint account to continue.';
         badge.textContent = 'Not connected';
         badge.className = 'pill bg-red-100 text-red-700';
         badge.title = '';
@@ -310,7 +310,7 @@ function renderSync(state: StateSnapshot): void {
         showSyncBox('sync-error');
         setCircle('step2-circle', 'on');
         if (job.authBlocked) {
-            $('sync-error-msg').textContent = 'Your MangoMint login expired. Log in again, then press "Try again".';
+            $('sync-error-msg').textContent = 'Your Mangomint login expired. Log in again, then press "Try again".';
             show('btn-login-again');
         } else {
             $('sync-error-msg').textContent = job.error ?? 'Unknown error.';
@@ -800,7 +800,7 @@ function renderLocationPicker(state: StateSnapshot): void {
 
     locationCardsActive = true;
     input.classList.add('hidden');
-    hint.textContent = 'From your MangoMint business settings. New locations are added automatically until you change this.';
+    hint.textContent = 'From your Mangomint business settings. New locations are added automatically until you change this.';
     cards.innerHTML = '';
 
     const selected = new Set(state.settings.locationIds);
@@ -827,7 +827,7 @@ function renderLocationPicker(state: StateSnapshot): void {
     // Selected IDs that are no longer in business settings (closed locations) stay visible and checked.
     for (const id of state.settings.locationIds) {
         if (company.locations.some((l) => l.id === id)) continue;
-        renderCard(id, `Location ${id}`, 'No longer in your MangoMint business settings. History is still synced.', true);
+        renderCard(id, `Location ${id}`, 'No longer in your Mangomint business settings. History is still synced.', true);
     }
 }
 

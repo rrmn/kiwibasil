@@ -139,7 +139,7 @@ export async function maybeRun(): Promise<void> {
                 if (e instanceof AuthError) {
                     j.status = 'error';
                     j.authBlocked = true;
-                    j.error = 'Your MangoMint login expired.';
+                    j.error = 'Your Mangomint login expired.';
                 } else {
                     j.status = 'error';
                     j.error = String((e as Error)?.message ?? e);
@@ -240,7 +240,7 @@ async function unitStaff(job: SyncJob, session: SessionInfo): Promise<void> {
         resp.staffById && typeof resp.staffById === 'object' &&
         Array.isArray(resp.staffIdList) &&
         resp.listMetadata && typeof resp.listMetadata === 'object';
-    if (!valid) throw new Error('MangoMint returned an unexpected staff list.');
+    if (!valid) throw new Error('Mangomint returned an unexpected staff list.');
 
     await setStaff(resp);
 
@@ -263,7 +263,7 @@ async function unitStaff(job: SyncJob, session: SessionInfo): Promise<void> {
     try {
         const r = await refreshCompanyInfo(session);
         if (r.blocked) {
-            await log('warn', 'This MangoMint account is not an admin, so company details, locations and taxes could not be loaded. Exports still work.');
+            await log('warn', 'This Mangomint account is not an admin, so company details, locations and taxes could not be loaded. Exports still work.');
         } else if (r.info) {
             await log('info', `Company: ${r.info.companyName}, ${r.info.locations.length} location(s), ${r.info.currencyCode ?? 'currency unknown'}.`);
         }
@@ -408,7 +408,7 @@ async function unitAppointments(job: SyncJob, session: SessionInfo): Promise<voi
             job.failedWindows = [...(job.failedWindows ?? []), failedWindow];
             job.status = 'error';
             job.error =
-                `MangoMint did not answer for ${staffName} on ${startDate}. Nothing was skipped. Press "Try again" to continue.`;
+                `Mangomint did not answer for ${staffName} on ${startDate}. Nothing was skipped. Press "Try again" to continue.`;
             await log('error', job.error);
             return;
         }
@@ -493,7 +493,7 @@ async function unitSalesIndex(job: SyncJob, session: SessionInfo): Promise<void>
         resp && Array.isArray(resp.idList) &&
         resp.byId && typeof resp.byId === 'object' &&
         typeof resp.noMoreData === 'boolean';
-    if (!valid) throw new Error('MangoMint returned an unexpected sales list.');
+    if (!valid) throw new Error('Mangomint returned an unexpected sales list.');
 
     for (const listId of resp.idList as any[]) {
         const saleId = resp.byId[String(listId)]?.saleId;
@@ -581,7 +581,7 @@ async function unitClients(job: SyncJob, session: SessionInfo): Promise<void> {
         resp && Array.isArray(resp.idList) &&
         resp.byId && typeof resp.byId === 'object' &&
         typeof resp.noMoreData === 'boolean';
-    if (!valid) throw new Error('MangoMint returned an unexpected client list.');
+    if (!valid) throw new Error('Mangomint returned an unexpected client list.');
 
     if (job.clientsPage === 1) {
         job.clientsTotal = Number(resp.listMetadata?.clientCount) || 0;

@@ -53,7 +53,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
- * Relays the request through a content script in a real MangoMint tab, making it
+ * Relays the request through a content script in a real Mangomint tab, making it
  * a genuine same-origin request (correct Origin/Referer/UA, cookies included).
  * If the tab predates the extension install, the bridge is injected on demand.
  */
