@@ -1,0 +1,64 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run package
+
+      - name: Check that the tag matches the version in package.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install the test browser
+        run: |
+          pip install playwright openpyxl
+          python -m playwright install --with-deps chromium
+
+      - name: End-to-end test of the store build
+        run: python tests/e2e.py dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kiwibasil-zip
+          path: release/*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kiwibasil-zip
+
+      - name: Create a GitHub release with the zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" kiwibasil-*.zip --repo "$GITHUB_REPOSITORY" --title "KiwiBasil $GITHUB_REF_NAME" --generate-notes
