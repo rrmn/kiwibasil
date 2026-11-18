@@ -1,9 +1,9 @@
 import type { LogEntry, StateSnapshot, SyncJob } from '../types.js';
 import {
     EXCEL_SHEETS, RAW_FILES, WINDOWS_FILE,
-    downloadSingleFile, downloadZip, downloadExcel, getSheetColumns, type ExportFileName,
+    downloadSingleFile, downloadZip, downloadExcel, getSheetColumns, displayHeader, type ExportFileName,
 } from '../lib/export.js';
-import { friendlyHeader, computeInsights, type Insights } from '../lib/sheets.js';
+import { computeInsights, type Insights } from '../lib/sheets.js';
 import {
     getAllAppointments, getAllSales, getServiceCatalog, getCompanyInfo,
 } from '../lib/db.js';
@@ -600,7 +600,7 @@ function renderEditor(): void {
             (on ? 'border-brand-300 bg-brand-50/60' : 'border-slate-200 bg-slate-50 opacity-60 hover:opacity-100');
         row.innerHTML =
             `<input type="checkbox" data-col="${esc(name)}" class="h-4 w-4 accent-brand-500"${on ? ' checked' : ''} />` +
-            `<span class="min-w-0 flex-1"><span class="block truncate text-xs font-medium text-slate-800">${esc(friendlyHeader(name))}</span>` +
+            `<span class="min-w-0 flex-1"><span class="block truncate text-xs font-medium text-slate-800">${esc(editorSheetId ? displayHeader(editorSheetId, name) : name)}</span>` +
             `<span class="block truncate font-mono text-[10px] text-slate-400">${esc(name)}</span></span>`;
         list.appendChild(row);
     });

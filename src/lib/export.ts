@@ -116,29 +116,76 @@ export const EXCEL_SHEETS: SheetMeta[] = [
     },
 ];
 
-// Hand-written friendly headers for the ledger (optional, will be auto-generated otherwise)
-const FRIENDLY_HEADERS: Record<string, string[]> = {
-    'ledger': [
-        'Appointment ID', 'Sale ID', 'Row type', 'Appointment date', 'Appointment status',
-        'Sale date', 'Sale status', 'Client', 'Staff', 'Location',
-        'Service revenue', 'Retail revenue', 'Tips', 'Refunds',
-        'Net sales', 'Gross sales',
-        'Cash received', 'Deposit applied', 'Gift card redeemed', 'Store credit redeemed',
-        'Cash refunded', 'Net cash', 'Outstanding balance', 'Payment methods', 'Notes',
-    ],
-    'clients': [
-        'Client ID', 'First name', 'Last name', 'Client name', 'Email', 'Phone',
-        'First completed appointment', 'Last completed appointment',
-        'Future appointments', 'Completed appointments', 'Cancelled', 'No-shows',
-        'Total sales',
-        'Service revenue', 'Retail revenue', 'Tips', 'Refunds',
-        'Net sales', 'Gross sales',
-        'Cash received', 'Cash refunded', 'Net cash',
-        'Outstanding balance',
-        'Store credit balance', 'Gift card balance',
-        'Staff names',
-    ],
+// Hand-written friendly headers, keyed by raw column name. Columns not listed
+// here fall back to friendlyHeader(). Keying by name (not position) keeps every
+// header above its own column, also after the user hides columns.
+const FRIENDLY_HEADERS: Record<string, Record<string, string>> = {
+    'ledger': {
+        appointment_id: 'Appointment ID',
+        sale_id: 'Sale ID',
+        row_type: 'Row type',
+        appointment_date: 'Appointment date',
+        appointment_status: 'Appointment status',
+        sale_date: 'Sale date',
+        sale_status: 'Sale status',
+        client_name: 'Client',
+        client_id: 'Client ID',
+        location_id: 'Location ID',
+        location_name: 'Location',
+        staff_ids: 'Staff IDs',
+        staff_names: 'Staff',
+        service_revenue: 'Service revenue',
+        retail_revenue: 'Retail revenue',
+        tips: 'Tips',
+        refunds: 'Refunds',
+        net_sales: 'Net sales',
+        gross_sales: 'Gross sales',
+        cash_received_new: 'Cash received',
+        deposit_applied: 'Deposit applied',
+        gift_card_redeemed: 'Gift card redeemed',
+        store_credit_redeemed: 'Store credit redeemed',
+        cash_refunded: 'Cash refunded',
+        net_cash: 'Net cash',
+        outstanding_balance: 'Outstanding balance',
+        payment_methods: 'Payment methods',
+        notes: 'Notes',
+    },
+    'clients': {
+        client_id: 'Client ID',
+        first_name: 'First name',
+        last_name: 'Last name',
+        client_name: 'Client name',
+        email: 'Email',
+        phone: 'Phone',
+        first_completed_appointment: 'First completed appointment',
+        last_completed_appointment: 'Last completed appointment',
+        future_appointments: 'Future appointments',
+        future_appointment_value: 'Future appointment value',
+        completed_appointments: 'Completed appointments',
+        cancelled: 'Cancelled',
+        no_shows: 'No-shows',
+        total_sales: 'Total sales',
+        service_revenue: 'Service revenue',
+        retail_revenue: 'Retail revenue',
+        tips: 'Tips',
+        refunds: 'Refunds',
+        net_sales: 'Net sales',
+        gross_sales: 'Gross sales',
+        cash_received: 'Cash received',
+        deposits_collected: 'Deposits collected',
+        cash_refunded: 'Cash refunded',
+        net_cash: 'Net cash',
+        outstanding_balance: 'Outstanding balance',
+        store_credit_balance: 'Store credit balance',
+        gift_card_balance: 'Gift card balance',
+        staff_names: 'Staff names',
+    },
 };
+
+/** The header Excel shows for a raw column of a tab. */
+export function displayHeader(sheetId: string, rawColumn: string): string {
+    return FRIENDLY_HEADERS[sheetId]?.[rawColumn] ?? friendlyHeader(rawColumn);
+}
 
 export const RAW_FILES = [
     'mangomint-staff.json',
@@ -279,10 +326,9 @@ export async function downloadSingleFile(name: ExportFileName): Promise<void> {
 
 function displaySheet(meta: SheetMeta, ctx: ExportContext, prefs: Record<string, string[]>): Sheet {
     const raw = pickColumns(buildSheet(meta.id, ctx), prefs[meta.id]);
-    const friendly = FRIENDLY_HEADERS[meta.id];
     return {
         name: meta.sheetName,
-        headers: friendly ?? raw.headers.map(friendlyHeader),
+        headers: raw.headers.map((h) => displayHeader(meta.id, h)),
         rows: raw.rows,
         moneyCols: raw.moneyCols,
     };
